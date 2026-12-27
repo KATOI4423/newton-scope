@@ -830,7 +830,7 @@ mod tests {
         }
     }
 
-    /// F106 で保存したフラクタルを読み込めること
+    /// 中心座標が、保存と読み込みで1ビットも変わらないこと
     #[test]
     fn f106_fractal_survives_png_metadata() {
         let mut fr = Fractal::default();
@@ -846,6 +846,7 @@ mod tests {
             let loaded: FractalInner<F106> = import_from_png_build_fractal_inner(
                 &chunk, Formulac::F106(FormulacInner::new()),
             ).unwrap();
+            assert_eq!(loaded.canvas().center(), fr.canvas().center());
             assert_eq!(loaded.formula(), "z^2 - 2");
             assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
