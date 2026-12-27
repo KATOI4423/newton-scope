@@ -192,12 +192,11 @@ impl<C: CalcComplex> Ring<C> {
 
     /// # 円板の像を表す多項式を求める
     ///
-    /// 正則関数のテイラー係数は、円周上の値のフーリエ係数に等しい (コーシーの積分公式)。
-    /// 多項式で十分に近似できない場合は None を返す
+    /// 正則関数のテイラー係数は、円周上の値のフーリエ係数に等しい (コーシーの積分公式)
     ///
-    /// ## Params
-    ///  - tolerance: 許容する近似の誤差. 円板の半径に対する比率
-    fn image(&self, roots: &[C64], tolerance: f64) -> Option<Image<C>> {
+    /// ## Returns
+    /// (多項式, 近似の誤差). 誤差は、円板の像の半径に対する比率
+    fn image(&self, roots: &[C64]) -> (Image<C>, f64) {
         /// 省いた項の和を、その中で最大の係数の何倍と見積もるか
         const TAIL_FACTOR: f64 = 4.0;
 
@@ -210,8 +209,8 @@ impl<C: CalcComplex> Ring<C> {
         let coeffs: [C64; TERMS] = std::array::from_fn(coeff);
         let tail = (TERMS..SAMPLES).map(|k| coeff(k).norm()).fold(0.0, f64::max);
 
-        (TAIL_FACTOR * tail < tolerance * coeffs[1].norm())
-            .then(|| Image { origin: self.mean.clone(), coeffs })
+        let error = TAIL_FACTOR * tail / coeffs[1].norm();
+        (Image { origin: self.mean.clone(), coeffs }, error)
     }
 
     /// # 以降を f64 で計算しても、隣り合うピクセルを区別できるかどうかを判定する
@@ -247,18 +246,101 @@ impl<C: CalcComplex> Ring<C> {
     }
 }
 
+/// # C の丸め誤差によって、円板の像に生じる誤差の見積もり
+///
+/// C の限界に近い深さでは、多項式の係数も C の丸め誤差を含み、丸め誤差がなければ多項式で表せる像も、表せないように見える。
+/// この誤差は、すべての反復を C で計算しても避けられないので、近似の誤差もその程度まで許容する
+struct RoundingError {
+    /// これまでの反復で生じた誤差の合計. 円板の像の半径に対する比率
+    total: f64,
+    /// 1回の反復で生じる誤差. 値の最下位の桁を単位とする
+    ulps: f64,
+}
+
+impl RoundingError {
+    /// 反復していない円板
+    fn new<C: CalcComplex>(ring: &Ring<C>, radius: f64) -> Self {
+        Self { total: Self::ulp(ring, radius), ulps: 1.0 }
+    }
+
+    /// 最下位の桁の、円板の像の半径に対する比率
+    fn ulp<C: CalcComplex>(ring: &Ring<C>, radius: f64) -> f64 {
+        C::Real::EPSILON * ring.max_norm().max(1.0) / radius
+    }
+
+    /// 最初の反復での近似の誤差から、1回の反復で生じる誤差を求める
+    ///
+    /// gamma などの誤差は、四則演算より何桁も大きい.
+    /// 丸め誤差が問題になる深さでは、円板が極めて小さいので、1回反復した像の高次の係数は丸め誤差だけになる
+    fn measure<C: CalcComplex>(&mut self, ring: &Ring<C>, radius: f64, error: f64) {
+        /// 円板内に極や分岐切断がある場合に、丸め誤差とみなさないための上限
+        const MAX_ULPS: f64 = 1024.0;
+        self.ulps = (error / Self::ulp(ring, radius)).clamp(1.0, MAX_ULPS);
+    }
+
+    /// 1回反復した後の円板の像に合わせる. それまでの誤差は、円板と同じ倍率で拡大されるので、比率は変わらない
+    fn accumulate<C: CalcComplex>(&mut self, ring: &Ring<C>, radius: f64) {
+        self.total += self.ulps * Self::ulp(ring, radius);
+    }
+
+    /// 許容する近似の誤差
+    fn tolerance(&self) -> f64 {
+        /// 円板内に極や分岐切断がある像を、多項式で表さないための上限
+        const MAX_TOLERANCE: f64 = 0.1;
+        self.total.clamp(TOLERANCE, MAX_TOLERANCE)
+    }
+}
+
+/// # 円周上の点を反復する
+///
+/// 高精度の型では1回の反復に時間がかかるので、点ごとに並列に計算する.
+/// 並列化の手間を減らすために、数回の反復をまとめて計算しておく
+struct RingIterator<'a, C: CalcComplex> {
+    map: &'a NewtonMap<C>,
+    scratches: Vec<Scratch<C>>,
+    /// 点ごとの、計算済みの反復の値. 後の反復ほど前に並ぶ
+    orbits: Vec<Vec<C>>,
+    points: Vec<C>,
+}
+
+impl<'a, C: CalcComplex> RingIterator<'a, C> {
+    /// まとめて計算する反復回数
+    const BATCH: usize = 8;
+
+    fn new(map: &'a NewtonMap<C>, points: Vec<C>) -> Self {
+        Self {
+            map,
+            scratches: points.iter().map(|_| map.new_scratch()).collect(),
+            orbits: vec![Vec::new(); points.len()],
+            points,
+        }
+    }
+
+    /// 次の反復の値を求める
+    fn next(&mut self) -> Ring<C> {
+        if self.orbits.iter().any(Vec::is_empty) {
+            let map = self.map;
+            self.orbits.par_iter_mut().zip(&mut self.scratches).zip(&mut self.points)
+                .for_each(|((orbit, scratch), z)| {
+                    for _ in 0..Self::BATCH {
+                        *z = map.step(z.clone(), scratch);
+                        orbit.push(z.clone());
+                    }
+                    orbit.reverse();
+                });
+        }
+        Ring::new(self.orbits.iter_mut().filter_map(Vec::pop).collect())
+    }
+}
+
 /// # 円板を、多項式で表せて、どの点も収束しない範囲で、できるだけ先まで反復する
 fn skip_orbit<C: CalcComplex>(map: &NewtonMap<C>, center: C, radius: f64, max_itr: u16) -> Start<C> {
     let roots: Vec<C64> = (0..SAMPLES)
         .map(|j| C64::from_polar(1.0, TAU * j as f64 / SAMPLES as f64))
         .collect();
-    let mut scratch = map.new_scratch();
     let mut ring = Ring::new(roots.iter().map(|root| center.clone() + C::from_c64(root * radius)).collect());
-
-    // C の限界に近い深さでは、多項式の係数も C の丸め誤差を含む。
-    // この誤差は、すべての反復を C で計算しても避けられないので、近似の誤差もその程度まで許容する
-    let rounding_error = C::Real::EPSILON * ring.max_norm().max(1.0) / radius;
-    let tolerance = TOLERANCE.max(rounding_error);
+    let mut rings = RingIterator::new(map, ring.points.clone());
+    let mut rounding_error = RoundingError::new(&ring, radius);
 
     // 反復する前の円板は、当てはめをしなくても正確に表せる
     let mut start = Start { itr: 0, low_from: max_itr, image: Image::identity(center, radius) };
@@ -276,9 +358,16 @@ fn skip_orbit<C: CalcComplex>(map: &NewtonMap<C>, center: C, radius: f64, max_it
 
         // 一度でも多項式で表せなくなったら、円板内に極などがあり、円周上の点だけでは収束を見落とし得る
         if itr > 0 && can_skip {
-            match ring.image(&roots, tolerance) {
-                Some(image) => start = Start { itr, low_from: max_itr, image },
-                None => can_skip = false,
+            let (image, error) = ring.image(&roots);
+            let radius = image.coeffs[1].norm();
+            if itr == 1 {
+                rounding_error.measure(&ring, radius, error);
+            }
+            rounding_error.accumulate(&ring, radius);
+            if error < rounding_error.tolerance() {
+                start = Start { itr, low_from: max_itr, image };
+            } else {
+                can_skip = false;
             }
         }
         if ring.is_resolved_in_f64() {
@@ -288,7 +377,7 @@ fn skip_orbit<C: CalcComplex>(map: &NewtonMap<C>, center: C, radius: f64, max_it
             }
         }
 
-        let next = Ring::new(ring.points.iter().map(|z| map.step(z.clone(), &mut scratch)).collect());
+        let next = rings.next();
         // 多項式で表せない場合は早送りしないので、収束する点があってもよい
         if can_skip && ring.may_converge(&next) {
             break;
@@ -310,9 +399,10 @@ mod tests {
     use super::*;
     use crate::btm::calc_rect;
     use crate::calculate::ARITY;
-    use crate::multi_precision::{ComplexF106, F106, MD};
+    use crate::multi_precision::{ComplexF106, F106, F256, F512, MD, WrappedComplex};
     use crate::multi_precision::dashu::ComplexMD;
     use crate::newton::DirectCalc;
+    use crate::special_function::gamma::{Digamma, Gamma};
     use formulac::core::ComplexNum;
 
     const SIZE: u16 = 64;
@@ -330,21 +420,31 @@ mod tests {
     }
 
     /// key の値が変わる境界の点を、a と b の間で求める
-    fn bisect<K: PartialEq>(mut a: ComplexF106, mut b: ComplexF106, key: impl Fn(ComplexF106) -> K) -> ComplexF106 {
-        let key_a = key(a);
-        assert!(key_a != key(b));
-        for _ in 0..100 {
-            let middle = (a + b) * high(0.5, 0.0);
-            if key(middle) == key_a { a = middle } else { b = middle }
+    fn bisect<C: CalcComplex, K: PartialEq + Sync>(mut a: C, mut b: C, key: impl Fn(C) -> K + Sync) -> C {
+        // 高精度の型では時間がかかるので、区間を 2^BITS 個に分け、並列に調べる
+        const BITS: usize = 4;
+        const PARTS: usize = 1 << BITS;
+        let key_a = key(a.clone());
+        assert!(key_a != key(b.clone()));
+        let digits = -C::Real::EPSILON.log2() as usize;
+        for _ in 0..digits.div_ceil(BITS) {
+            let at = |i: usize| {
+                let t = C::from_c64((i as f64 / PARTS as f64).into());
+                a.clone() + (b.clone() - a.clone()) * t
+            };
+            let next = (1..PARTS).into_par_iter()
+                .find_first(|&i| key(at(i)) != key_a)
+                .unwrap_or(PARTS);
+            (a, b) = (at(next - 1), at(next));
         }
         a
     }
 
     /// 収束する根が変わる境界 (フラクタルの点)
-    fn fractal_point(map: &NewtonMap<ComplexF106>, a: ComplexF106, b: ComplexF106) -> ComplexF106 {
+    fn fractal_point<C: CalcComplex>(map: &NewtonMap<C>, a: C, b: C) -> C {
         bisect(a, b, |z| {
             let mut scratch = map.new_scratch();
-            let itr = calc_escape_time(z, map, &mut scratch, MAX_ITR);
+            let itr = calc_escape_time(z.clone(), map, &mut scratch, MAX_ITR);
             let root = (0..=itr).fold(z, |z, _| map.step(z, &mut scratch)).to_c64();
             ((root.re * 100.0).round(), (root.im * 100.0).round())
         })
@@ -425,6 +525,49 @@ mod tests {
                 .count();
             assert!(mismatches * 100 <= pixels.len() * 3, "{formula}: {mismatches} / {}", pixels.len());
         }
+    }
+
+    /// 限界に近い深さの画像を、高精度の反復をほとんど使わずに、直接計算と同程度に正確に計算できること
+    fn check_near_limit<C: CalcComplex>(map: impl Fn() -> NewtonMap<C>, low: NewtonMap<C64>, (a, b): (C64, C64), width: f64) {
+        const STEP: usize = 8; // 直接計算には時間がかかるので、ピクセルを間引いて比較する
+        let center = fractal_point(&map(), C::from_c64(a), C::from_c64(b));
+        let view = || View { center: center.clone(), width, size: SIZE };
+        let skip = SkipCalc::new(map(), low, view(), &WHOLE, MAX_ITR);
+        assert!(
+            skip.start.itr > 20 && skip.start.low_from <= skip.start.itr + 1,
+            "width = {width}: {} {}", skip.start.itr, skip.start.low_from,
+        );
+
+        let direct = DirectCalc { map: map(), view: view(), max_itr: MAX_ITR };
+        let pixels: Vec<(u32, u32)> = (0..WHOLE.height).step_by(STEP)
+            .flat_map(|y| (0..WHOLE.width).step_by(STEP).map(move |x| (x, y)))
+            .collect();
+        let mismatches = pixels.par_iter()
+            .filter(|&&(x, y)| skip.calc(x, y, &mut skip.new_scratch()) != direct.calc(x, y, &mut direct.new_scratch()))
+            .count();
+        assert!(mismatches <= 3, "width = {width}: {mismatches} / {}", pixels.len());
+    }
+
+    #[test]
+    fn high_precisions_are_accurate_near_limit() {
+        const POINTS: (C64, C64) = (C64::new(-0.6, 0.35), C64::new(0.9, 0.31));
+        check_near_limit(|| map::<WrappedComplex<F256>>("z^3 - 1"), map("z^3 - 1"), POINTS, 1e-71);
+        check_near_limit(|| map::<WrappedComplex<F512>>("z^3 - 1"), map("z^3 - 1"), POINTS, 1e-148);
+    }
+
+    /// 誤差が四則演算より大きい関数でも、丸め誤差を、多項式で表せない像と誤って判定しないこと
+    #[test]
+    fn skips_despite_rounding_errors_of_gamma() {
+        fn gamma_map<C: CalcComplex + Gamma + Digamma>() -> NewtonMap<C> {
+            let gamma = formulac::UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
+                .with_derivative([formulac::UserFn::new("gamma'", |[z]: [C; ARITY]| z.gamma() * z.digamma())]).unwrap();
+            let formula = formulac::Builder::<C, ARITY>::new("gamma(z) - 1", ["z"])
+                .with_user_functions([gamma])
+                .compile_with_derivative_fused("z").unwrap();
+            NewtonMap::new(formula, C::one())
+        }
+        let points = (C64::new(1.3, 0.2), C64::new(3.4, 0.4));
+        check_near_limit(gamma_map::<ComplexF106>, gamma_map(), points, 1e-28);
     }
 
     /// 画像が滑らかな等高線だけを含み、f64 に切り替えられない場合
