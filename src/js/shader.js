@@ -232,14 +232,18 @@ function calc_request_rects(dx, dy, size) {
     const requests = [];
 
     if (dx !== 0) {
+        // 角を二重に計算しないように、dy による空白の行を除く
+        const y = Math.max(-dy, 0);
+        const h = size - Math.abs(dy);
+
         // dx > 0 の場合、左側に空白ができる
         if (dx > 0) {
-            requests.push({ x: 0, y: 0, w: dx, h: size });
+            requests.push({ x: 0, y, w: dx, h });
         }
         // dx < 0 の場合、右側に空白ができる
         else {
             const absDx = Math.abs(dx);
-            requests.push({ x: size - absDx, y: 0, w: absDx, h: size });
+            requests.push({ x: size - absDx, y, w: absDx, h });
         }
     }
 
