@@ -6,7 +6,6 @@ use formulac::{
 use num_complex::Complex;
 use num_traits::One;
 use once_cell::sync::Lazy;
-use png;
 use png::text_metadata::TEXtChunk;
 use rayon::prelude::*;
 use serde::{
@@ -440,7 +439,7 @@ pub fn get_available_syntax() -> Syntax {
 }
 
 /// 指数表記の際に、小数点がない場合は ".0" を追加する
-fn format_with_decimal<T>(x: T) -> String
+fn format_with_decimal<T>(x: &T) -> String
 where
     T: RealMath + std::fmt::LowerExp,
 {
@@ -454,24 +453,24 @@ where
 
 // Tの差を吸収するために別関数にする
 #[inline]
-fn get_center_str_inner<T>(center: Complex<T>) -> String
+fn get_center_str_inner<T>(center: &Complex<T>) -> String
 where
     T: RealMath + std::fmt::LowerExp,
 {
     format!("({re}, {im})",
-        re = format_with_decimal(center.re),
-        im = format_with_decimal(center.im)
+        re = format_with_decimal(&center.re),
+        im = format_with_decimal(&center.im)
     )
 }
 
 #[tauri::command]
 pub fn get_center_str() -> String {
-    with_fractal!(&*FRACTAL.lock().unwrap(), f => get_center_str_inner(f.canvas().center().clone()))
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => get_center_str_inner(f.canvas().center()))
 }
 
 #[tauri::command]
 pub fn get_scale_str() -> String {
-    with_fractal!(&*FRACTAL.lock().unwrap(), f => format_with_decimal(f.canvas().scale().clone()))
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => format_with_decimal(&f.canvas().scale()))
 }
 
 #[tauri::command]
@@ -735,10 +734,10 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
 
     let metadata_text = reader.info().uncompressed_latin1_text.iter()
         .find(|chunk| chunk.keyword == "FractalParameters")
-        .ok_or(format!("Not Found Fractal Parameters in {}.", &path))?;
+        .ok_or(format!("Not Found Fractal Parameters in {}.", path))?;
     let enum_index = usize::from_str(&reader.info().uncompressed_latin1_text.iter()
         .find(|chunk| chunk.keyword == "Generics")
-        .unwrap_or(&&TEXtChunk { keyword: "Generics".into(), text: "0".into() }) /* 存在しない場合は f64 とする */
+        .unwrap_or(&TEXtChunk { keyword: "Generics".into(), text: "0".into() }) /* 存在しない場合は f64 とする */
         .text
     ).map_err(|e| e.to_string())?;
 
@@ -747,7 +746,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
         let level = Level::from_index(enum_index)
-            .ok_or_else(|| format!("Invalid Generics Parameters ({}) in {}.", enum_index, &path))?;
+            .ok_or_else(|| format!("Invalid Generics Parameters ({}) in {}.", enum_index, path))?;
         let mut fractal = match level {
             Level::F64 => Fractal::F64(import_from_png_build_fractal_inner(metadata_text)?),
             Level::F106 => Fractal::F106(import_from_png_build_fractal_inner(metadata_text)?),
@@ -866,7 +865,7 @@ mod tests {
     }
 
     fn canvas_state(fractal: &Fractal) -> (i32, String) {
-        with_fractal!(fractal, f => (f.canvas().zoom_level, get_center_str_inner(f.canvas().center().clone())))
+        with_fractal!(fractal, f => (f.canvas().zoom_level, get_center_str_inner(f.canvas().center())))
     }
 
     /// 最も高い精度でも足りなくなる直前で拡大が止まり、縮小はできること

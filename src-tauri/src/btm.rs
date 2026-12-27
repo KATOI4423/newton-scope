@@ -35,7 +35,7 @@ impl Coordinates {
 
     /// # 2次元配列用の引数[y][x]の組から、1次元配列用の引数[idx]を計算する
     #[inline]
-    fn to_index(&self, width: i64) -> usize {
+    fn to_index(self, width: i64) -> usize {
         (self.y * width + self.x) as usize
     }
 }

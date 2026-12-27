@@ -34,16 +34,16 @@ use crate::multi_precision::{
     RealMath,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub(crate) struct F106 {
     inner: TwoFloat,
 }
 
 impl F106 {
-    pub fn to_md128(&self) -> MD<128> {
+    pub fn to_md128(self) -> MD<128> {
         MD::<128>::from_f64(self.inner.hi()) + MD::<128>::from_f64(self.inner.lo())
     }
-    pub fn to_f64(&self) -> f64 {
+    pub fn to_f64(self) -> f64 {
         self.inner.hi() + self.inner.lo()
     }
     pub fn is_sign_negative(&self) -> bool {
@@ -55,9 +55,6 @@ impl F106 {
     pub fn is_finite(&self) -> bool {
         self.inner.is_finite()
     }
-    pub fn is_infinite(&self) -> bool {
-        self.inner.is_infinite()
-    }
     pub fn floor(&self) -> Self {
         self.inner.floor().into()
     }
@@ -66,9 +63,6 @@ impl F106 {
     }
     pub fn new_sub(lhs: f64, rhs: f64) -> Self {
         TwoFloat::new_sub(lhs, rhs).into()
-    }
-    pub fn new_mul(lhs: f64, rhs: f64) -> Self {
-        TwoFloat::new_mul(lhs, rhs).into()
     }
     pub fn new_div(lhs: f64, rhs: f64) -> Self {
         TwoFloat::new_div(lhs, rhs).into()
@@ -135,12 +129,6 @@ impl LowerExp for F106 {
 impl From<TwoFloat> for F106 {
     fn from(value: TwoFloat) -> Self {
         Self { inner: value }
-    }
-}
-
-impl Default for F106 {
-    fn default() -> Self {
-        Self { inner: TwoFloat::default() }
     }
 }
 
@@ -410,7 +398,7 @@ mod kernel {
 
     pub(super) fn sin_cos(x: F106) -> (F106, F106) {
         let x = x.inner;
-        if !(x.hi().abs() <= SIN_COS_LIMIT) {
+        if x.hi().is_nan() || x.hi().abs() > SIN_COS_LIMIT {
             let (sin, cos) = x.sin_cos();
             return (sin.into(), cos.into());
         }
@@ -516,7 +504,7 @@ impl RealMath for F106 {
         Self { inner: TwoFloat::from_f64(v) }
     }
     fn to_f64(&self) -> f64 {
-        F106::to_f64(self)
+        F106::to_f64(*self)
     }
     fn is_sign_negative(&self) -> bool {
         F106::is_sign_negative(self)
@@ -997,9 +985,9 @@ mod precision_tests {
                 assert!((to_md(cos) - m.cos()).abs().to_f64() < tolerance, "cos({:e})", x.to_f64());
             }
         }
-        for j in -4..=4 {
+        for j in -4i32..=4 {
             let (sin, cos) = (F106::frac_pi_2() * F106::from_f64(j as f64)).sin_cos();
-            let expected = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][(j as i32).rem_euclid(4) as usize];
+            let expected = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][j.rem_euclid(4) as usize];
             assert!((sin.to_f64() - expected.0).abs() < 1e-31 && (cos.to_f64() - expected.1).abs() < 1e-31);
         }
     }

@@ -43,6 +43,7 @@ impl<C: CalcComplex> NewtonMap<C> {
 
     #[inline]
     pub fn step(&self, z: C, scratch: &mut Scratch<C>) -> C {
+        #[allow(clippy::cloned_ref_to_slice_refs, reason = "引数が固定長配列の参照で、slice::from_ref では渡せないため")]
         let [f, df] = self.formula.eval_with_scratch(&[z.clone()], scratch);
         let step = f / df;
         z - if self.coeff.is_one() { step } else { step * self.coeff.clone() }

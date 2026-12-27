@@ -178,7 +178,7 @@ impl <const N: usize> MD<N> {
     // => n ~ N * log10(2) / (2 * log10(8/π)) ~ N * 0.87
     const fn iterations() -> usize {
         // N * 0.87 の切り上げを整数演算でエミュレート
-        (N * 87 + 99) / 100 + 4 // +4 程度の余裕を持たせる
+        (N * 87).div_ceil(100) + 4 // +4 程度の余裕を持たせる
     }
 
     /// sin と cos を Taylor 級数で同時に求める
@@ -216,7 +216,7 @@ impl <const N: usize> MD<N> {
     /// |x| <= tan(π/8) での atan Taylor 級数.
     /// atan(x) = x - x^3 / 3 + x^5 / 5 - x^7 / 7 + ...
     fn atan_taylor(&self) -> Self {
-        let x2 = self * &self;
+        let x2 = self * self;
         let mut sum = self.clone();
         let mut term = self.clone(); // k=0 の項: x
 
@@ -459,6 +459,7 @@ impl <const N: usize> Div for &MD<N> {
 
 impl <const N: usize> Rem for MD<N> {
     type Output = Self;
+    #[allow(clippy::suspicious_arithmetic_impl, reason = "負の余りに除数を足して、正の余りに直すため")]
     fn rem(self, rhs: Self) -> Self::Output {
         let rem = Self::ctx().rem(self.value.repr(), rhs.value.repr())
             .expect("Failed to Rem").value();
@@ -473,6 +474,7 @@ impl <const N: usize> Rem for MD<N> {
 }
 impl <const N: usize> Rem for &MD<N> {
     type Output = MD<N>;
+    #[allow(clippy::suspicious_arithmetic_impl, reason = "負の余りに除数を足して、正の余りに直すため")]
     fn rem(self, rhs: Self) -> Self::Output {
         let rem = MD::<N>::ctx().rem(self.value.repr(), rhs.value.repr())
             .expect("Failed to &Rem").value();
@@ -566,7 +568,7 @@ impl <const N: usize> Real for MD<N> {
             return val.clone().into()
         }
 
-        let new: Self = Self::one().exp().into();
+        let new = Self::one().exp();
         let mut map = cache.write().unwrap();
         map.insert(N, new.value.clone());
 
@@ -756,7 +758,7 @@ impl <const N: usize> RealMath for MD<N> {
     /// 1. 引数縮小:
     ///  - |x| > 1 なら atan(x) = π/2 - atan(1/x).
     ///  - |x| > tan(π/8) なら atan9x) = π/4 + atan((x-1)/(x+1)).
-    /// これで |r| <= tan(π/8) ~ 0.414 に収める.
+    ///    これで |r| <= tan(π/8) ~ 0.414 に収める.
     ///
     /// 2. Taylor 級数: atan(r) = r - r^3 / 3 + r^5 / 5 - ...
     fn atan(self) -> Self {
@@ -840,11 +842,11 @@ impl <const N: usize> RealMath for MD<N> {
     /// # Algorithm
     ///
     /// 1. 引数縮小: x を [-π/4, π/4] に収める
-    ///     x = 2^k * r となる k, r を求める.
-    ///     sin(2x) = 2*sin(x)*cos(x), cos(2x) = 1 - 2*sin^2(x) で倍角復元.
+    ///    x = 2^k * r となる k, r を求める.
+    ///    sin(2x) = 2*sin(x)*cos(x), cos(2x) = 1 - 2*sin^2(x) で倍角復元.
     /// 2. Taylor 級数(|r| <= π/4 で高速収束)
-    ///     sin(r) = r - r^3/3! + r^5/5! - ...,
-    ///     cos(r) = 1 - r^2/2! + r^4/4! - ...,
+    ///    sin(r) = r - r^3/3! + r^5/5! - ...,
+    ///    cos(r) = 1 - r^2/2! + r^4/4! - ...,
     ///
     /// 3. 象限補正
     fn sin_cos(self) -> (Self, Self) {

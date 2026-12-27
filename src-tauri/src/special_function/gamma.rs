@@ -3,6 +3,8 @@
 //! 複素数引数のGamma関数
 //! 参考： shikino, https://slpr.sakura.ne.jp/qp/
 
+#![allow(clippy::excessive_precision, reason = "係数や期待値を、文献や mpmath の出力の桁数のまま書くため")]
+
 use bitflags::bitflags;
 use formulac::core::Real;
 use num_complex::Complex;
@@ -48,6 +50,7 @@ impl Gamma for Complex<f64> {
     }
 
     fn gamma_by_taylor_expansion(&self) -> Self {
+        #[allow(clippy::approx_constant, reason = "係数表の値を文献の表記のまま並べるため")]
         const COEF: [f64; 30] = [
              1.0E0,                     0.57721566490153286E0,         -0.65587807152025388E0,
             -0.42002635034095236E-1,    0.16653861138229149E0,         -0.42197734555544337E-1,
@@ -307,6 +310,7 @@ fn gamma_integer(x: &F106) -> F106 {
 ///
 /// value = hi + lo (相対誤差 1e-32 以下)
 fn inv_gamma_coef() -> &'static [F106; 50] {
+    #[allow(clippy::approx_constant, reason = "上位・下位の組で1つの値を表すため")]
     const INV_GAMMA_COEF: [(f64, f64); 50] = [
         (                     1.0,                      0.0),
         (      0.5772156649015329,   -4.942915152430645e-18),
@@ -623,7 +627,7 @@ mod gamma_dd_tests {
 
         let result = z.gamma();
 
-        assert!(result.re.is_infinite());
+        assert!(result.re.to_f64().is_infinite());
     }
 
     #[test]
@@ -632,7 +636,7 @@ mod gamma_dd_tests {
 
         let result = z.gamma();
 
-        assert!(result.re.is_infinite());
+        assert!(result.re.to_f64().is_infinite());
     }
 
     // ------------------------------------------------------------
@@ -908,7 +912,7 @@ mod digamma_tests {
         let z = Complex::new(1.0, 0.0);
 
         let expected = Complex::new(
-            -0.5772156649015328606,
+            -std::f64::consts::EULER_GAMMA,
             0.0,
         );
 
@@ -921,7 +925,7 @@ mod digamma_tests {
         let z = Complex::new(0.5, 0.0);
 
         let expected = Complex::new(
-            -0.5772156649015328606 - 2.0 * std::f64::consts::LN_2,
+            -std::f64::consts::EULER_GAMMA - 2.0 * std::f64::consts::LN_2,
             0.0,
         );
 
@@ -941,7 +945,7 @@ mod digamma_tests {
             1.0 / 4.0;
 
         let expected = Complex::new(
-            h4 - 0.5772156649015328606,
+            h4 - std::f64::consts::EULER_GAMMA,
             0.0,
         );
 
@@ -1144,24 +1148,6 @@ mod digamma_f106_tests {
     use num_complex::Complex;
 
     const EPSILON: f64 = 1e-13;
-
-    fn assert_close(
-        actual: F106,
-        expected: F106,
-        eps: f64,
-    ) {
-        let eps = F106::from_f64(eps);
-        let err = (actual - expected).abs();
-
-        assert!(
-            err <= eps,
-            "actual={:?}, expected={:?}, err={:?}, eps={:?}",
-            actual,
-            expected,
-            err,
-            eps,
-        );
-    }
 
     fn assert_complex_close(
         actual: Complex<F106>,
@@ -1637,14 +1623,14 @@ mod digamma_f106_tests {
         println!("remainder = {:.8e}", remainder.to_md128());
         println!("correction = {:.8e}", q1.to_md128());
 
-        let f106_summary = vec![
+        let f106_summary = [
             ("reflection.lhs", lhs_f106),
             ("reflection.rhs_tan", rhs_tan_f106),
             ("reflection.rhs_sincos", rhs_sincos_f106),
             ("reflection.lhs_minus_rhs_tan", lhs_f106 - rhs_tan_f106),
             ("reflection.rhs_sincos_minus_tan", rhs_sincos_f106 - rhs_tan_f106),
         ];
-        let md_summary = vec![
+        let md_summary = [
             ("reflection.lhs", lhs_md.clone()),
             ("reflection.rhs_tan", rhs_tan_md.clone()),
             ("reflection.rhs_sincos", rhs_sincos_md.clone()),
