@@ -1085,5 +1085,8 @@ mod precision_tests {
         let z = c(0.7, -0.4);
         close(ComplexMath::tan(z), ComplexMath::sin(z) / ComplexMath::cos(z), "tan");
         close(ComplexMath::tanh(z), ComplexMath::sinh(z) / ComplexMath::cosh(z), "tanh");
+
+        assert_eq!(ComplexMath::powc(Complex::zero(), c(2.5, 0.0)), Complex::zero());
+        assert_eq!(ComplexMath::powc(z, Complex::zero()), Complex::one());
     }
 }

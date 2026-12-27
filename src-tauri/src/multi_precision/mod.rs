@@ -6,6 +6,7 @@ use formulac::core::Real;
 use num_complex::Complex;
 use num_traits::{
     Num,
+    One,
     Zero,
 };
 
@@ -461,6 +462,14 @@ impl<T: RealMath> ComplexMath for Complex<T> {
 
     fn powc(self, rhs: Self) -> Self
     {
+        if rhs.is_zero() {
+            return Complex::one();
+        }
+        if self.is_zero() && rhs.re > T::zero() {
+            // ln(0) が発散するので、極限値を返す
+            return Complex::zero();
+        }
+
         // z ^ w = exp(ln(z) * w)
         (rhs * self.ln()).exp()
     }
