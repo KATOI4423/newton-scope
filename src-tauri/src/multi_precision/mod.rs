@@ -268,12 +268,9 @@ impl<T: RealMath> ComplexMath for Complex<T> {
     }
 
     fn tan(self) -> Self {
-        // tan(a + bi) = (sin(2a) + i sinh(2b)) / (cos(2b) + cosh(2b))
-        let (a2, b2) = (self.re * T::from_f64(2.0), self.im * T::from_f64(2.0));
-        let (sin_2a, cos_2a) = a2.sin_cos();
-        let (sinh_2b, cosh_2b) = (b2.clone().sinh(), b2.cosh());
-
-        Complex::new(sin_2a, sinh_2b) / (cos_2a + cosh_2b)
+        // tan(z) = -i tanh(iz)
+        let w = Complex::new(-self.im, self.re).tanh();
+        Complex::new(w.im, -w.re)
     }
 
     fn asin(self) -> Self {
@@ -335,11 +332,22 @@ impl<T: RealMath> ComplexMath for Complex<T> {
     }
 
     fn tanh(self) -> Self {
-        // tanh(z) = (exp(2z) - 1) / (exp(2z) + 1)
-        let e2 = (self.clone() + self).exp();
-        let one = T::one();
-        (e2.clone() - one.clone()) / (e2 + one)
-      }
+        // d = 1 - exp(-2|x|), t = exp(-2|x|) として、オーバーフローと桁落ちを避ける
+        // tanh(x + iy) = { sign(x) d (1 + t) + 4i t sin(y) cos(y) } / { d^2 + 4t cos^2(y) }
+        let (x, y) = (self.re, self.im);
+        let is_negative = x < T::zero();
+        let d = -(T::from_f64(-2.0) * x.abs()).exp_m1();
+        let t = T::one() - d.clone();
+        let t4 = T::from_f64(4.0) * t.clone();
+        let (sin_y, cos_y) = y.sin_cos();
+
+        let denom = d.clone() * d.clone() + t4.clone() * cos_y.clone() * cos_y.clone();
+        let re = d * (T::one() + t) / denom.clone();
+        Complex::new(
+            if is_negative { -re } else { re },
+            t4 * sin_y * cos_y / denom,
+        )
+    }
 
     fn asinh(self) -> Self {
         // asinh(z) = ln(z + sqrt(z^2 + 1))

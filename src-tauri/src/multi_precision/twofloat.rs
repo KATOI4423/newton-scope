@@ -1064,4 +1064,20 @@ mod precision_tests {
             }
         }
     }
+
+    /// 打ち消し合いやオーバーフローが起きやすい引数でも、複素関数が正しいこと
+    #[test]
+    fn complex_functions_at_difficult_arguments() {
+        let c = |re: f64, im: f64| Complex::new(F106::from_f64(re), F106::from_f64(im));
+        let close = |a: Complex<F106>, b: Complex<F106>, name: &str| {
+            let error = (ComplexMath::abs(a - b).re / ComplexMath::abs(b).re).to_f64();
+            assert!(error < 1e-28, "{name}: {a:?} != {b:?}");
+        };
+        close(ComplexMath::tanh(c(1e3, 1.0)), c(1.0, 0.0), "tanh");
+        close(ComplexMath::tanh(c(-1e3, 1.0)), c(-1.0, 0.0), "tanh");
+        close(ComplexMath::tan(c(1.0, 1e3)), c(0.0, 1.0), "tan");
+        let z = c(0.7, -0.4);
+        close(ComplexMath::tan(z), ComplexMath::sin(z) / ComplexMath::cos(z), "tan");
+        close(ComplexMath::tanh(z), ComplexMath::sinh(z) / ComplexMath::cosh(z), "tanh");
+    }
 }
