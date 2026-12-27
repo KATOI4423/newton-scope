@@ -134,18 +134,24 @@ fn is_same<C>(lhs: &C, rhs: &C, relative_error: C::Real) -> bool
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
-    // |z|^2 がこの値以下なら、0 とみなす
+    // 2乗してもオーバーフロー・アンダーフローしない範囲
     const NORM_SQR_MIN: f64 = 1.0e-280;
+    const NORM_SQR_MAX: f64 = 1.0e+280;
     let norm_sqr = |z: &C| z.re() * z.re() + z.im() * z.im();
 
-    if norm_sqr(lhs) <= C::Real::from_f64(NORM_SQR_MIN) {
+    let delta = lhs.clone() - rhs.clone();
+
+    // 除算と平方根は重いので、可能なら2乗のまま比較する
+    let lhs_norm = norm_sqr(lhs);
+    if lhs_norm <= C::Real::from_f64(NORM_SQR_MIN) {
         // どちらも極小なら 0 に収束したとみなす
         // 相対誤差で比較すると、0 の直前の非正規化数で反復が止まったときに、収束と判定されない
-        return norm_sqr(rhs) <= C::Real::from_f64(NORM_SQR_MIN);
+        norm_sqr(rhs) <= C::Real::from_f64(NORM_SQR_MIN)
+    } else if lhs_norm < C::Real::from_f64(NORM_SQR_MAX) {
+        norm_sqr(&delta) < relative_error.clone() * relative_error * lhs_norm
+    } else {
+        delta.abs() < relative_error * lhs.clone().abs()
     }
-
-    let delta = lhs.clone() - rhs.clone();
-    (delta / lhs.clone()).abs() < relative_error
 }
 
 fn calc_escape_time<C>(
@@ -394,8 +400,12 @@ mod tests {
     use num_traits::One;
 
     #[test]
-    fn is_same_near_zero() {
+    fn is_same_handles_extreme_magnitudes() {
         let c = |re: f64| Complex::new(re, 0.0);
+        for scale in [1e-130, 1.0, 1e150, 1e300] {
+            assert!(is_same(&c(scale), &c(scale * 1.00001), 1e-4), "{scale}");
+            assert!(!is_same(&c(scale), &c(scale * 1.001), 1e-4), "{scale}");
+        }
         assert!(is_same(&c(0.0), &c(0.0), 1e-4));
         assert!(is_same(&c(1e-323), &c(5e-324), 1e-4));
         assert!(!is_same(&c(1e-323), &c(1e-3), 1e-4));
