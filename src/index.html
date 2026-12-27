@@ -54,6 +54,19 @@
       </div>
 
       <div class="field">
+        <label for="zoomSpeed">
+          Zoom Speed ― <span class="small">Magnification per mousewheel step</span>
+        </label>
+        <!-- value は、1回の操作で進めるズーム段階の数。1段階で 2^(1/8) 倍になる -->
+        <select id="zoomSpeed">
+          <option value="1" selected>x1 (1.09 times)</option>
+          <option value="2">x2 (1.19 times)</option>
+          <option value="4">x4 (1.41 times)</option>
+          <option value="8">x8 (2 times)</option>
+        </select>
+      </div>
+
+      <div class="field">
         <div class="row">
           <button id="saveBtn">Save</button>
           <button id="importBtn">Import</button>

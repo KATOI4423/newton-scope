@@ -22,11 +22,15 @@ const elements = {
     presetSize: document.getElementById('presetSize'),
     maxIter:    document.getElementById('maxIter'),
     iterRange:  document.getElementById('iterRange'),
+    zoomSpeed:  document.getElementById('zoomSpeed'),
     resetBtn:   document.getElementById('resetBtn'),
     saveBtn:    document.getElementById('saveBtn'),
     importBtn:  document.getElementById('importBtn'),
     spinner:    document.getElementById('spinner'),
 };
+
+/** 1回のマウスホイール操作で進める、ズーム段階の数の初期値 */
+const DEFAULT_ZOOM_SPEED = 1;
 
 /* State Management */
 const state = {
@@ -134,6 +138,8 @@ async function applyDefault() {
     syncMaxIterInputs(defaultMaxIter);
     updateMaxIter(defaultMaxIter);
     state.prevMaxIter = defaultMaxIter;
+
+    elements.zoomSpeed.value = DEFAULT_ZOOM_SPEED;
 
     await invoke("set_size", { size: defaultSize });
     await updateInfoStr();
@@ -392,7 +398,8 @@ elements.canvas.addEventListener('wheel', (e) => {
     const normX = canvasX / state.rect.width;
     const normY = canvasY / state.rect.height;
 
-    const level = (e.deltaY > 0) ? -1 : 1;
+    const speed = Number(elements.zoomSpeed.value);
+    const level = (e.deltaY > 0) ? -speed : speed;
 
     // 蓄積ではなく、最新のターゲットを更新する
     state.pendingZoom = { level, x: normX, y: normY };
