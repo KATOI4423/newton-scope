@@ -4,11 +4,11 @@
 
 各ピクセルを初期値 $c$ として、ニュートン写像 $N$ を反復し、収束するまでの反復回数を求める.
 
-```math
+$$
 \begin{equation}
 z_{n+1} = N(z_n) = z_n - \frac{f(z_n)}{f'(z_n)}, \quad z_0 = c
 \end{equation}
-```
+$$
 
 計算は、互いに独立した次の部分に分かれる.
 
@@ -52,32 +52,32 @@ Mandelbrot 集合の $z_{n+1} = z_n^2 + c$ と違い、ニュートン写像 $N$
 
 計算する矩形を覆う、中心 $c_0$、半径 $r$ の円板を考え、$n$ 回反復した像を多項式で近似する.
 
-```math
+$$
 \begin{equation}
 N^n(c_0 + r u) \approx Z_n + \sum_{k} a_k u^k, \quad |u| \leq 1
 \end{equation}
-```
+$$
 
 $Z_n$ は高精度で保持する. $a_k$ と $u$ は f64 でよい. 差だけを表すので、$r$ が極めて小さくても有効桁数は減らない.
 
 係数は、円周上の $K$ 点の軌道を高精度で計算して求める. 正則関数のテイラー係数は、円周上の値だけで決まり（コーシーの積分公式）、等間隔の点では離散フーリエ変換になる.
 
-```math
+$$
 \begin{equation}
 a_k = \frac{1}{2\pi} \int_0^{2\pi} N^n(c_0 + r e^{i\theta}) e^{-ik\theta} d\theta
 \approx \frac{1}{K} \sum_{j=0}^{K-1} N^n(c_0 + r e^{2\pi i j/K}) e^{-2\pi i jk/K}
 \end{equation}
-```
+$$
 
 #### 導関数を使わない理由
 
 係数は、導関数を使って $\delta z_{n+1} = N'(Z_n) \delta z_n + \cdots$ と 1 反復ずつ進めても求められる. しかし、
 
-```math
+$$
 \begin{equation}
 N'(z) = \frac{f(z) f''(z)}{f'(z)^2}
 \end{equation}
-```
+$$
 
 なので、1 次の項だけで $f''$、2 次の項には $f'''$ が必要になる.
 
@@ -123,10 +123,10 @@ $\delta z$ が大きくなった後も 1 次や 2 次の近似で反復を続け
 
 ## 収束の判定
 
-```math
+$$
 \begin{equation}
 \lvert z_n - z_{n+1} \rvert < \varepsilon \max(\lvert z_n \rvert, 10^{-16}), \quad \varepsilon = 10^{-4}
 \end{equation}
-```
+$$
 
 0 に収束する場合は、相対誤差だけでは、値が丸め誤差で 0 になるまで収束と判定されず、反復回数が計算精度によって変わる. そのため、分母に下限を設ける.
