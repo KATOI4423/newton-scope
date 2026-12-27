@@ -4,7 +4,6 @@
 //!
 //! 実軸の近くでは 1 / Γ(z) の Taylor 展開、それ以外では漸近展開を使う.
 //! どちらも、漸化式で展開を使える範囲に移してから計算する
-//! 参考： shikino, https://slpr.sakura.ne.jp/qp/
 
 #![allow(clippy::excessive_precision, reason = "係数や期待値を、文献や mpmath の出力の桁数のまま書くため")]
 
