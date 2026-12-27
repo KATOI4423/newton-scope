@@ -950,6 +950,10 @@ impl <const N: usize> RealMath for MD<N> {
         Self::ctx().ln(self.value.repr(), None)
             .expect("Failed to ln").value().into()
     }
+    fn ln_1p(self) -> Self {
+        Self::ctx().ln_1p(self.value.repr(), None)
+            .expect("Failed to ln_1p").value().into()
+    }
     fn log10(self) -> Self {
         self.ln() / Self::ln_10()
     }

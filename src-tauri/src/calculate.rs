@@ -1,7 +1,6 @@
 use formulac::{
     Builder,
     err::ParseError,
-    UserFn,
 };
 use num_complex::Complex;
 use num_traits::One;
@@ -45,10 +44,8 @@ use crate::precision::{
     Precision,
 };
 use crate::special_function::{
-    gamma::{
-        Gamma,
-        Digamma,
-    },
+    user_functions,
+    SpecialFunctions,
 };
 
 /// 初期値
@@ -79,16 +76,11 @@ impl<C: CalcComplex> std::fmt::Debug for Formulac<C> {
 
 impl<C> Formulac<C>
 where
-    C: CalcComplex + Gamma + Digamma,
+    C: CalcComplex + SpecialFunctions,
 {
     fn new(formula: &str) -> Result<Self, ParseError> {
-        let gamma = UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
-            .with_derivative([UserFn::new("gamma'", |[z]: [C; ARITY]| { z.gamma() * z.digamma()})])
-            .expect("The count of derivatives are different from ARITY");
         let newton = Builder::<C, ARITY>::new(formula, ["z"])
-            .with_user_functions([
-                gamma
-            ])
+            .with_user_functions(user_functions())
             .compile_with_derivative_fused("z")?;
         Ok(Self { newton })
     }
@@ -100,7 +92,7 @@ where
 
 impl<C> Default for Formulac<C>
 where
-    C: CalcComplex + Gamma + Digamma,
+    C: CalcComplex + SpecialFunctions,
 {
     fn default() -> Self {
         Self::new(default::FORMULA).expect("The default formula is valid")
@@ -462,7 +454,7 @@ pub fn get_available_syntax() -> Syntax {
     constants.push(formulac::lexer::IMAGINARY_UNIT.to_string());
 
     let mut functions = from(formulac::functions::FunctionKind::symbols().to_vec());
-    functions.push("gamma".into());
+    functions.extend(user_functions::<Complex<f64>>().iter().map(|function| function.name().to_string()));
 
     Syntax {
         operators,
@@ -834,7 +826,7 @@ mod tests {
     fn f64_and_f106_formulas_agree() {
         const EPSILON: f64 = 1e-10;
         let formulas = [
-            "z^3 - 1", "z^3 - 0.1", "1.1 * z", "z^0.3333", "1.0e-3 + z", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "PI * z + E",
+            "z^3 - 1", "z^3 - 0.1", "1.1 * z", "z^0.3333", "1.0e-3 + z", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "beta(z, 2.5)", "beta(z^2, z + 1)", "PI * z + E",
             "sin(z)", "cos(z)", "tan(z)", "asin(z)", "acos(z)", "atan(z)",
             "sinh(z)", "cosh(z)", "tanh(z)", "asinh(z)", "acosh(z)", "atanh(z)",
             "exp(z)", "ln(z)", "log10(z)", "sqrt(z)", "sin(z) * cos(z)",

@@ -402,7 +402,7 @@ mod tests {
     use crate::multi_precision::{ComplexF106, F106, F256, F512, MD, WrappedComplex};
     use crate::multi_precision::dashu::ComplexMD;
     use crate::newton::DirectCalc;
-    use crate::special_function::gamma::{Digamma, Gamma};
+    use crate::special_function::{user_functions, SpecialFunctions};
     use formulac::core::ComplexNum;
 
     const SIZE: u16 = 64;
@@ -558,11 +558,9 @@ mod tests {
     /// 誤差が四則演算より大きい関数でも、丸め誤差を、多項式で表せない像と誤って判定しないこと
     #[test]
     fn skips_despite_rounding_errors_of_gamma() {
-        fn gamma_map<C: CalcComplex + Gamma + Digamma>() -> NewtonMap<C> {
-            let gamma = formulac::UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
-                .with_derivative([formulac::UserFn::new("gamma'", |[z]: [C; ARITY]| z.gamma() * z.digamma())]).unwrap();
+        fn gamma_map<C: CalcComplex + SpecialFunctions>() -> NewtonMap<C> {
             let formula = formulac::Builder::<C, ARITY>::new("gamma(z) - 1", ["z"])
-                .with_user_functions([gamma])
+                .with_user_functions(user_functions())
                 .compile_with_derivative_fused("z").unwrap();
             NewtonMap::new(formula, C::one())
         }

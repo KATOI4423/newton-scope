@@ -114,6 +114,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     /// Returns the natural logarithm of the value.
     fn ln(self) -> Self;
 
+    /// Returns `ln(1 + self)`, accurate also near zero.
+    fn ln_1p(self) -> Self;
+
     /// Returns the base-10 logarithm of the value.
     fn log10(self) -> Self;
 
@@ -163,6 +166,7 @@ impl RealMath for f64 {
     fn exp(self) -> Self { self.exp() }
     fn exp_m1(self) -> Self { self.exp_m1() }
     fn ln(self) -> Self { self.ln() }
+    fn ln_1p(self) -> Self { self.ln_1p() }
     fn log10(self) -> Self { self.log10() }
 
     fn sqrt(self) -> Self { self.sqrt() }

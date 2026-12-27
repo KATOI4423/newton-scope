@@ -31,7 +31,7 @@ use crate::multi_precision::{
 const MAX_TERMS: usize = 120;
 
 /// B_2k / 2k (k = 1..=MAX_TERMS). B_2k はベルヌーイ数
-static BERNOULLI: Lazy<Vec<Wide>> = Lazy::new(|| {
+pub(super) static BERNOULLI: Lazy<Vec<Wide>> = Lazy::new(|| {
     // 正接数 T_k から、 B_2k / 2k = (-1)^(k-1) T_k / (4^k (4^k - 1)) で求める.
     // T_k は整数の加算と乗算だけで正確に求められる (Brent, Harvey, "Fast computation of Bernoulli, Tangent and Secant numbers")
     let mut tangent = vec![UBig::ONE; MAX_TERMS + 1];
@@ -154,7 +154,7 @@ fn digamma<const N: usize>(z: Complex<BigFloat<N>>) -> Complex<BigFloat<N>> {
     ComplexMath::ln(q) - q_inv * BigFloat::pow2(-1) - asymptotic_series(q_inv, |_| 1.0) - sum
 }
 
-fn resize<const N: usize, const M: usize>(z: Complex<BigFloat<N>>) -> Complex<BigFloat<M>> {
+pub(super) fn resize<const N: usize, const M: usize>(z: Complex<BigFloat<N>>) -> Complex<BigFloat<M>> {
     Complex::new(z.re.resize(), z.im.resize())
 }
 

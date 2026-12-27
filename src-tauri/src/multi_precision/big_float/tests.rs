@@ -142,8 +142,9 @@ fn special_values_behave_like_f64() {
         }
 
         type Pair = (&'static str, fn(BigFloat<4>) -> BigFloat<4>, fn(f64) -> f64);
-        let functions: [Pair; 16] = [
+        let functions: [Pair; 17] = [
             ("exp", RealMath::exp, f64::exp), ("exp_m1", RealMath::exp_m1, f64::exp_m1), ("ln", RealMath::ln, f64::ln),
+            ("ln_1p", RealMath::ln_1p, f64::ln_1p),
             ("sqrt", RealMath::sqrt, f64::sqrt), ("sin", RealMath::sin, f64::sin), ("cos", RealMath::cos, f64::cos),
             ("tan", RealMath::tan, f64::tan), ("asin", RealMath::asin, f64::asin), ("acos", RealMath::acos, f64::acos),
             ("atan", RealMath::atan, f64::atan), ("sinh", RealMath::sinh, f64::sinh), ("cosh", RealMath::cosh, f64::cosh),
@@ -214,10 +215,11 @@ fn constants_are_accurate() {
 fn check_functions<const N: usize>() {
     const MAX_ULPS: f64 = 8.0;
     type Pair<const N: usize> = (&'static str, fn(BigFloat<N>) -> BigFloat<N>, fn(Exact) -> Exact, fn(f64) -> bool);
-    let functions: [Pair<N>; 14] = [
+    let functions: [Pair<N>; 15] = [
         ("exp", RealMath::exp, RealMath::exp, |_| true),
         ("exp_m1", RealMath::exp_m1, RealMath::exp_m1, |_| true),
         ("ln", RealMath::ln, RealMath::ln, |x| x > 0.0),
+        ("ln_1p", RealMath::ln_1p, RealMath::ln_1p, |x| x > -1.0),
         ("log10", RealMath::log10, RealMath::log10, |x| x > 0.0),
         ("sin", RealMath::sin, RealMath::sin, |_| true),
         ("cos", RealMath::cos, RealMath::cos, |_| true),
@@ -267,8 +269,9 @@ fn guarded_functions_are_accurate() {
 fn functions_keep_relative_accuracy_near_zero() {
     type Series = (&'static str, fn(BigFloat<4>) -> BigFloat<4>, [f64; 2]);
     // f(x) = x + c2 x^2 + c3 x^3 + O(x^4)
-    let functions: [Series; 9] = [
+    let functions: [Series; 10] = [
         ("exp_m1", RealMath::exp_m1, [2.0, 6.0]),
+        ("ln_1p", RealMath::ln_1p, [-2.0, 3.0]),
         ("sin", RealMath::sin, [f64::INFINITY, -6.0]),
         ("tan", RealMath::tan, [f64::INFINITY, 3.0]),
         ("asin", RealMath::asin, [f64::INFINITY, 6.0]),

@@ -369,6 +369,19 @@ mod kernel {
         F106::from(t + t * em1).mul_pow2(k)
     }
 
+    /// ln(1 + x) を、x ~ 0 での桁落ちなしで計算する
+    pub(super) fn ln_1p(x: F106) -> F106 {
+        let hi = x.inner.hi();
+        // NaN の場合もここで返す
+        if hi == 0.0 || hi.is_nan() || hi.abs() > 0.5 {
+            return if hi == 0.0 { x } else { ln(F106::one() + x) };
+        }
+        // f64 の近似値を、ニュートン法で1回補正する
+        let y = F106::from_f64(hi.ln_1p());
+        let em1 = exp_m1(y);
+        y - (em1 - x) / (F106::one() + em1)
+    }
+
     /// exp(x) - 1 を、x ~ 0 での桁落ちなしで計算する
     pub(super) fn exp_m1(x: F106) -> F106 {
         let hi = x.inner.hi();
@@ -601,6 +614,9 @@ impl RealMath for F106 {
     }
     fn ln(self) -> Self {
         kernel::ln(self)
+    }
+    fn ln_1p(self) -> Self {
+        kernel::ln_1p(self)
     }
     fn log10(self) -> Self {
         self.ln() * Self::log10_e()
@@ -954,6 +970,9 @@ mod precision_tests {
                 let m = to_md(x);
                 check("exp", x, x.exp(), m.clone().exp());
                 check("exp_m1", x, x.exp_m1(), m.clone().exp_m1());
+                if x.to_f64() > -1.0 {
+                    check("ln_1p", x, x.ln_1p(), m.clone().ln_1p());
+                }
                 check("sinh", x, x.sinh(), m.clone().exp_m1() * (M::one() + (-m.clone()).exp()) / M::from(2));
                 check("cosh", x, x.cosh(), m.clone().cosh());
                 check("tanh", x, x.tanh(), {

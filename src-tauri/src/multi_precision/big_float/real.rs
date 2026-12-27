@@ -131,6 +131,7 @@ impl<const N: usize> RealMath for BigFloat<N> {
     fn exp(self) -> Self { kernel::exp(self) }
     fn exp_m1(self) -> Self { kernel::exp_m1(self) }
     fn ln(self) -> Self { kernel::ln(self) }
+    fn ln_1p(self) -> Self { kernel::ln_1p(self) }
     fn log10(self) -> Self { kernel::ln(self) / Self::ln_10() }
 
     fn sqrt(self) -> Self { Self::sqrt(self) }

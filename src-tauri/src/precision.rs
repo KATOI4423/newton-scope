@@ -3,7 +3,7 @@
 //! フラクタルの計算に使う浮動小数点の精度の一覧
 //!
 //! 精度を追加するときは、次の3つを行う。
-//!  1. 実数型に `RealMath`、複素数型に `ComplexNum`・`Gamma`・`Digamma` を実装する
+//!  1. 実数型に `RealMath`、複素数型に `ComplexNum` と、`SpecialFunctions` に必要なトレイトを実装する
 //!  2. `Level` に列挙子を加え、1つ下の精度の `Level::higher` をそれに変え、実数型に `Precision` を実装する
 //!  3. calculate.rs の `Fractal` と `with_fractal!` に列挙子を加える
 
@@ -22,17 +22,14 @@ use crate::multi_precision::{
     RealMath,
     WrappedComplex,
 };
-use crate::special_function::gamma::{
-    Digamma,
-    Gamma,
-};
+use crate::special_function::SpecialFunctions;
 
 /// 座標の保持と計算に使う実数型
 pub(crate) trait Precision:
     RealMath + LowerExp + NumAssign + Serialize + DeserializeOwned + Send + Sync + 'static
 {
     /// 数式の計算に使う複素数型
-    type Complex: CalcComplex<Real = Self> + From<Complex<Self>> + Gamma + Digamma;
+    type Complex: CalcComplex<Real = Self> + From<Complex<Self>> + SpecialFunctions;
 }
 
 impl Precision for f64 {
