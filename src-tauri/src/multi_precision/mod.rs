@@ -13,11 +13,13 @@ use num_traits::{
     Zero,
 };
 
+mod complex;
 pub(crate) mod dashu;
 pub(crate) mod twofloat;
 
 pub(crate) type MD<const N: usize> = dashu::MD<N>;
 pub(crate) type F106 = twofloat::F106;
+pub(crate) use complex::WrappedComplex;
 pub(crate) use twofloat::ComplexF106;
 
 /// 実数の初等関数
