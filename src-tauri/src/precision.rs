@@ -1,0 +1,144 @@
+//! precision.rs
+//!
+//! フラクタルの計算に使う浮動小数点の精度の一覧
+//!
+//! 精度を追加するときは、次の3つを行う。
+//!  1. 実数型に `RealMath`、複素数型に `ComplexNum`・`Gamma`・`Digamma` を実装する
+//!  2. `Level` に列挙子を加え、実数型に `Precision` を実装する
+//!  3. calculate.rs の `Fractal` と `with_fractal!` に列挙子を加える
+
+use num_complex::Complex;
+use num_traits::NumAssign;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::fmt::LowerExp;
+
+use crate::multi_precision::{
+    CalcComplex,
+    ComplexF106,
+    F106,
+    RealMath,
+};
+use crate::special_function::gamma::{
+    Digamma,
+    Gamma,
+};
+
+/// 座標の保持と計算に使う実数型
+pub(crate) trait Precision:
+    RealMath + LowerExp + NumAssign + Serialize + DeserializeOwned + Send + Sync + 'static
+{
+    /// 数式の計算に使う複素数型
+    type Complex: CalcComplex<Real = Self> + From<Complex<Self>> + Gamma + Digamma;
+}
+
+impl Precision for f64 {
+    type Complex = Complex<f64>;
+}
+
+impl Precision for F106 {
+    type Complex = ComplexF106;
+}
+
+/// 精度の段階
+///
+/// 番号は保存した画像に書き込むので、変更しない
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Level {
+    F64 = 0,
+    F106 = 1,
+}
+
+impl Level {
+    /// 精度の低い順
+    const ALL: [Self; 2] = [Self::F64, Self::F106];
+
+    /// 1 の隣の値との差
+    const fn epsilon(self) -> f64 {
+        match self {
+            Self::F64 => f64::EPSILON,
+            Self::F106 => f64::EPSILON * f64::EPSILON,
+        }
+    }
+
+    /// # 隣り合うピクセルを十分に区別できる、最も低い精度を返す
+    ///
+    /// どの精度でも足りない場合は、最も高い精度を返す
+    ///
+    /// ## Params
+    ///  - pixel_width: 隣り合うピクセルの間隔
+    ///  - magnitude: 計算に現れる値の大きさ
+    pub fn required(pixel_width: f64, magnitude: f64) -> Self {
+        /// 隣り合うピクセルの間隔が、刻み幅の何倍以上必要か
+        const MIN_ULPS_PER_PIXEL: f64 = 4.0;
+
+        let [.., highest] = Self::ALL;
+        Self::ALL.into_iter()
+            .find(|level| pixel_width >= MIN_ULPS_PER_PIXEL * level.epsilon() * magnitude)
+            .unwrap_or(highest)
+    }
+
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.index() == index)
+    }
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// # 実数の型を変換する
+///
+/// 変換先の精度が足りない場合は丸められる
+pub(crate) fn convert_real<T: RealMath, U: RealMath>(value: &T) -> U {
+    /// 値を分割する f64 の最大個数. 0 にならない値 (NaN など) で終わらなくなるのを防ぐ
+    const MAX_PARTS: usize = 16;
+
+    // 上位の桁から順に f64 で取り出して足し合わせる
+    let mut rest = value.clone();
+    let mut result = U::from_f64(0.0);
+    for _ in 0..MAX_PARTS {
+        let part = rest.to_f64();
+        if part == 0.0 {
+            break;
+        }
+        result = result + U::from_f64(part);
+        rest = rest - T::from_f64(part);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_level_rises_with_zoom() {
+        assert_eq!(Level::required(1e-3, 1.0), Level::F64);
+        assert_eq!(Level::required(1e-16, 1.0), Level::F106);
+        assert_eq!(Level::required(1e-13, 1.0), Level::F64);
+        assert_eq!(Level::required(1e-13, 1e3), Level::F106);
+        // どの精度でも足りない場合
+        assert_eq!(Level::required(1e-60, 1.0), Level::F106);
+        assert_eq!(Level::required(0.0, 1.0), Level::F106);
+    }
+
+    #[test]
+    fn level_index_round_trips() {
+        for level in Level::ALL {
+            assert_eq!(Level::from_index(level.index()), Some(level));
+        }
+        assert_eq!(Level::from_index(Level::ALL.len()), None);
+    }
+
+    #[test]
+    fn convert_real_keeps_all_digits() {
+        let x = F106::from_f64(1.0) / F106::from_f64(3.0);
+        assert_eq!(convert_real::<F106, F106>(&x), x);
+        assert_eq!(convert_real::<F106, f64>(&x), 1.0 / 3.0);
+        assert_eq!(convert_real::<f64, F106>(&0.1), F106::from_f64(0.1));
+        assert_eq!(convert_real::<F106, F106>(&-x), -x);
+        assert_eq!(convert_real::<f64, F106>(&0.0), F106::from_f64(0.0));
+        assert!(convert_real::<f64, f64>(&f64::NAN).is_nan());
+    }
+}

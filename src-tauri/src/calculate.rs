@@ -1,26 +1,16 @@
 use formulac::{
     Builder,
-    CompiledFormulas,
-    core::ComplexNum,
     err::ParseError,
     UserFn,
 };
 use num_complex::Complex;
+use num_traits::One;
 use once_cell::sync::Lazy;
 use png;
 use png::text_metadata::TEXtChunk;
 use rayon::prelude::*;
 use serde::{
     Serialize, Deserialize,
-};
-use serde::de::DeserializeOwned;
-use std::ops::{
-    AddAssign,
-    Div,
-    SubAssign,
-    MulAssign,
-    DivAssign,
-    RemAssign,
 };
 use std::str::FromStr;
 use std::sync::{
@@ -33,14 +23,20 @@ use crate::btm::{
     Rect,
 };
 use crate::multi_precision::{
-    ComplexF106,
+    CalcComplex,
     F106,
     RealMath,
 };
 use crate::newton::{
     DirectCalc,
+    NewtonFormula,
     NewtonMap,
     View,
+};
+use crate::precision::{
+    convert_real,
+    Level,
+    Precision,
 };
 use crate::special_function::{
     gamma::{
@@ -62,78 +58,46 @@ pub(crate) const ARITY: usize = 1;
 
 /// formulacの変数を保持する構造体
 #[derive(Clone)]
-struct FormulacInner<C: ComplexNum>
-where
-{
+struct Formulac<C: CalcComplex> {
     /// [f, f'] を同時に計算する数式
-    newton: CompiledFormulas<C, ARITY, 2>,
+    newton: NewtonFormula<C>,
 }
 
-impl<C> std::fmt::Debug for FormulacInner<C>
-where
-    C: ComplexNum,
-{
+impl<C: CalcComplex> std::fmt::Debug for Formulac<C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FormulacInner")
+        f.debug_struct("Formulac")
             .field("Generics", &std::any::type_name::<C>())
             .finish_non_exhaustive()
     }
 }
 
-impl<C> FormulacInner<C>
+impl<C> Formulac<C>
 where
-    C: ComplexNum + Gamma + Digamma + Send + Sync + 'static,
+    C: CalcComplex + Gamma + Digamma,
 {
-    fn new() -> Self {
-        Self {
-            newton: Self::initialize(default::FORMULA).unwrap(),
-        }
-    }
-
-    fn initialize(formula: &str) -> Result<CompiledFormulas<C, ARITY, 2>, ParseError>
-    {
+    fn new(formula: &str) -> Result<Self, ParseError> {
         let gamma = UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
             .with_derivative([UserFn::new("gamma'", |[z]: [C; ARITY]| { z.gamma() * z.digamma()})])
             .expect("The count of derivatives are different from ARITY");
-        Builder::<C, ARITY>::new(formula, ["z"])
+        let newton = Builder::<C, ARITY>::new(formula, ["z"])
             .with_user_functions([
                 gamma
             ])
-            .compile_with_derivative_fused("z")
+            .compile_with_derivative_fused("z")?;
+        Ok(Self { newton })
     }
 
-    fn set_formula(&mut self, formula: &str) -> Result<(), ParseError>
-    {
-        self.newton = Self::initialize(formula)?;
-        Ok(())
-    }
-
-    fn newton(&self) -> &CompiledFormulas<C, ARITY, 2> {
+    fn newton(&self) -> &NewtonFormula<C> {
         &self.newton
     }
 }
 
-impl<C: ComplexNum> Default for FormulacInner<C>
+impl<C> Default for Formulac<C>
 where
-    C: ComplexNum + Gamma + Digamma + Send + Sync + 'static,
+    C: CalcComplex + Gamma + Digamma,
 {
     fn default() -> Self {
-        let mut default = Self::new();
-        let _ = default.set_formula(default::FORMULA); // 失敗しないので
-        default
-    }
-}
-
-/// FormulacInnerのジェネリクス切り替え用enum
-#[derive(Debug, Clone)]
-enum Formulac {
-    F64(FormulacInner<Complex<f64>>),
-    F106(FormulacInner<ComplexF106>),
-}
-
-impl Default for Formulac {
-    fn default() -> Self {
-        Self::F64(FormulacInner::default())
+        Self::new(default::FORMULA).expect("The default formula is valid")
     }
 }
 
@@ -146,11 +110,7 @@ struct Canvas<T: RealMath>
     size: u16,
 }
 
-impl<T: RealMath> Canvas<T>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
+impl<T: Precision> Canvas<T> {
     fn set_center(&mut self, re: T, im: T) {
         self.center.re = re;
         self.center.im = im;
@@ -234,23 +194,16 @@ impl<T: RealMath> Default for Canvas<T>
 
 /// フラクタル計算に使用する情報を保持する構造体
 #[derive(Clone, Serialize, Deserialize)]
-struct FractalInner<T>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
+#[serde(bound = "T: Precision")]
+struct FractalInner<T: Precision> {
     #[serde(skip)] // 数式文字列の情報のみで良いため、Formulacはserializeしない
-    formulac:   Formulac,
+    formulac:   Formulac<T::Complex>,
     formula:    String,
     canvas:     Canvas<T>,
     max_iter:   u16,
 }
 
-impl<T> std::fmt::Debug for FractalInner<T>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
+impl<T: Precision> std::fmt::Debug for FractalInner<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FractalInner")
             .field("formula", &self.formula)
@@ -260,24 +213,13 @@ where
     }
 }
 
-impl<T> FractalInner<T>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
-    fn formulac(&self) -> &Formulac {
+impl<T: Precision> FractalInner<T> {
+    fn formulac(&self) -> &Formulac<T::Complex> {
         &self.formulac
     }
 
-    fn formulac_mut(&mut self) ->&mut Formulac {
-        &mut self.formulac
-    }
-
     fn set_formula(&mut self, formula: &str) -> Result<(), ParseError> {
-        match self.formulac_mut() {
-            Formulac::F64(f) => f.set_formula(formula)?,
-            Formulac::F106(f) => f.set_formula(formula)?,
-        }
+        self.formulac = Formulac::new(formula)?;
         self.formula = formula.to_string();
         Ok(())
     }
@@ -301,13 +243,40 @@ where
     fn max_iter(&self) -> u16 {
         self.max_iter
     }
+
+    fn view(&self) -> View<T::Complex> {
+        View {
+            center: self.canvas().center().clone().into(),
+            width: self.canvas().width_f64(),
+            size: self.canvas().size(),
+        }
+    }
+
+    /// 表示範囲の計算に必要な精度
+    fn required_level(&self) -> Level {
+        let center = self.canvas().center();
+        // 中心が 0 に近くても、反復の途中の値は 1 程度の大きさになるので、1 を下限とする
+        let magnitude = center.re.to_f64().abs().max(center.im.to_f64().abs()).max(1.0);
+        Level::required(self.canvas().pixel_width(), magnitude)
+    }
+
+    /// 計算精度を変換する
+    fn convert<U: Precision>(&self) -> FractalInner<U> {
+        let center = self.canvas().center();
+        FractalInner {
+            formulac: Formulac::new(self.formula()).expect("The formula has already been compiled once"),
+            formula: self.formula.clone(),
+            canvas: Canvas {
+                center: Complex::new(convert_real(&center.re), convert_real(&center.im)),
+                zoom_level: self.canvas().zoom_level,
+                size: self.canvas().size(),
+            },
+            max_iter: self.max_iter,
+        }
+    }
 }
 
-impl<T> Default for FractalInner<T>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
+impl<T: Precision> Default for FractalInner<T> {
     fn default() -> Self {
         Self {
             formulac:   Formulac::default(),
@@ -318,10 +287,21 @@ where
     }
 }
 
+/// 計算精度ごとのフラクタル
 #[derive(Debug, Clone)]
 enum Fractal {
     F64(FractalInner<f64>),
     F106(FractalInner<F106>),
+}
+
+/// 計算精度によらず同じ処理を、`Fractal` の中身に対して行う
+macro_rules! with_fractal {
+    ($fractal:expr, $f:ident => $body:expr) => {
+        match $fractal {
+            Fractal::F64($f) => $body,
+            Fractal::F106($f) => $body,
+        }
+    };
 }
 
 impl Default for Fractal {
@@ -331,28 +311,11 @@ impl Default for Fractal {
 }
 
 impl Fractal {
-    const fn to_index(&self) -> usize {
+    const fn level(&self) -> Level {
         match self {
-            Self::F64(_) => 0,
-            Self::F106(_) => 1,
+            Self::F64(_) => Level::F64,
+            Self::F106(_) => Level::F106,
         }
-    }
-
-    /// 隣り合うピクセルを、f64 では十分に区別できないかどうかを判定する
-    fn needs_f106(&self) -> bool {
-        /// 隣り合うピクセルの間隔が、f64 の刻み幅の何倍以上必要か
-        const MIN_ULPS_PER_PIXEL: f64 = 4.0;
-
-        let (center, pixel) = match self {
-            Self::F64(f) => (*f.canvas().center(), f.canvas().pixel_width()),
-            Self::F106(f) => {
-                let center = f.canvas().center();
-                (Complex::new(center.re.to_f64(), center.im.to_f64()), f.canvas().pixel_width())
-            },
-        };
-        // 中心が 0 に近くても、反復の途中の値は 1 程度の大きさになるので、1 を下限とする
-        let magnitude = center.re.abs().max(center.im.abs()).max(1.0);
-        pixel < MIN_ULPS_PER_PIXEL * f64::EPSILON * magnitude
     }
 
     /// 表示範囲に合わせて、計算精度を切り替える
@@ -360,72 +323,22 @@ impl Fractal {
     /// 表示範囲または画像サイズを変更した後に呼ぶ
     fn adjust_precision(&mut self) {
         // TODO: F106 でも不足する場合のために、更に高精度な型の実装
-        if self.needs_f106() {
-            self.up();
-        } else {
-            self.down();
+        let level = with_fractal!(self, f => f.required_level());
+        if level != self.level() {
+            *self = self.convert(level);
         }
     }
 
-    // 浮動小数点のビット幅を1段階下げる
-    fn down(&mut self) {
-        match self {
-            Self::F64(_) => (), // 最低値
-            // Self::F128(f) => {
-            Self::F106(f) => {
-                let max_iter = f.max_iter();
-
-                let center = f.canvas().center();
-                let center = Complex::new(center.re.to_f64(), center.im.to_f64());
-                let zoom_level = f.canvas().zoom_level;
-                let size = f.canvas().size();
-                let canvas = Canvas { center, zoom_level, size };
-
-                let formula = f.formula.clone();
-                let mut formulac = FormulacInner::new();
-                formulac.set_formula(&formula).unwrap(); // 一回作成に成功しているので、失敗しない
-                let formulac = Formulac::F64(formulac);
-
-                *self = Self::F64(FractalInner { formulac, formula, canvas, max_iter });
-            }
-        }
-    }
-
-    // 浮動小数点のビット幅を1段階上げる
-    fn up(&mut self) {
-        match self {
-            Self::F64(f) => {
-                let max_iter = f.max_iter();
-
-                let center = f.canvas().center();
-                let center = Complex::new(F106::from_f64(center.re), F106::from_f64(center.im));
-                let zoom_level = f.canvas().zoom_level;
-                let size = f.canvas().size();
-                let canvas = Canvas { center, zoom_level, size };
-
-                let formula = f.formula.clone();
-                let mut formulac = FormulacInner::new();
-                formulac.set_formula(&formula).unwrap(); // 一回作成に成功しているので、失敗しない
-                let formulac = Formulac::F106(formulac);
-
-                *self = Self::F106(FractalInner { formulac, formula, canvas, max_iter })
-            },
-            Self::F106(_) => (), // 最大値
+    fn convert(&self, level: Level) -> Self {
+        match level {
+            Level::F64 => Self::F64(with_fractal!(self, f => f.convert())),
+            Level::F106 => Self::F106(with_fractal!(self, f => f.convert())),
         }
     }
 
     /// 指定された矩形領域の反復回数を計算する
-    fn render(&self, x: u32, y: u32, w: u32, h: u32) -> Vec<u16> {
-        match self {
-            Self::F64(fr) => {
-                let Formulac::F64(fo) = fr.formulac() else { unreachable!() };
-                render_tile_inner(fr, fo, x, y, w, h)
-            },
-            Self::F106(fr) => {
-                let Formulac::F106(fo) = fr.formulac() else { unreachable!() };
-                render_tile_inner(fr, fo, x, y, w, h)
-            },
-        }
+    fn render(&self, rect: &Rect) -> Vec<u16> {
+        with_fractal!(self, f => render_direct(f, rect))
     }
 }
 
@@ -510,18 +423,12 @@ where
 
 #[tauri::command]
 pub fn get_center_str() -> String {
-    match &*FRACTAL.lock().unwrap() {
-        Fractal::F64(f) => get_center_str_inner(f.canvas().center().clone()),
-        Fractal::F106(f) => get_center_str_inner(f.canvas().center().clone()),
-    }
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => get_center_str_inner(f.canvas().center().clone()))
 }
 
 #[tauri::command]
 pub fn get_scale_str() -> String {
-    match &*FRACTAL.lock().unwrap() {
-        Fractal::F64(f) => format_with_decimal(f.canvas().scale().clone()),
-        Fractal::F106(f) => format_with_decimal(f.canvas().scale().clone()),
-    }
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => format_with_decimal(f.canvas().scale().clone()))
 }
 
 #[tauri::command]
@@ -531,10 +438,7 @@ pub fn get_default_size() -> i32 {
 
 #[tauri::command]
 pub fn get_size() -> i32 {
-    match &*FRACTAL.lock().unwrap() {
-        Fractal::F64(f) => f.canvas().size().into(),
-        Fractal::F106(f) => f.canvas().size().into(),
-    }
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => f.canvas().size().into())
 }
 
 #[tauri::command]
@@ -550,10 +454,7 @@ pub fn get_default_max_iter() -> i32 {
 #[tauri::command]
 pub async fn set_formula(formula: String) -> Result<(), String> {
     let result = tauri::async_runtime::spawn_blocking(move || -> String {
-        let result = match &mut *FRACTAL.lock().unwrap() {
-            Fractal::F64(f) => f.set_formula(&formula),
-            Fractal::F106(f) => f.set_formula(&formula),
-        };
+        let result = with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_formula(&formula));
         match result {
             Ok(_) => "".to_string(),
             Err(e) => e.to_string(),
@@ -573,28 +474,18 @@ pub async fn set_formula(formula: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_max_iter(max_iter: u16) {
-    match &mut *FRACTAL.lock().unwrap() {
-        Fractal::F64(f) => f.set_max_iter(max_iter),
-        Fractal::F106(f) => f.set_max_iter(max_iter),
-    }
+    with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_max_iter(max_iter))
 }
 
 #[tauri::command]
 pub fn set_size(size: u16) {
     let mut fractal = FRACTAL.lock().unwrap();
-    match &mut *fractal {
-        Fractal::F64(f) => f.canvas_mut().set_size(size),
-        Fractal::F106(f) => f.canvas_mut().set_size(size),
-    }
+    with_fractal!(&mut *fractal, f => f.canvas_mut().set_size(size));
     fractal.adjust_precision();
 }
 
 // Tの差を吸収するために別関数にする
-fn move_view_inner<T>(f: &mut FractalInner<T>, dx: f64, dy: f64)
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-{
+fn move_view_inner<T: Precision>(f: &mut FractalInner<T>, dx: f64, dy: f64) {
     let width = f.canvas().width();
     let center = f.canvas().center().clone();
     let re = center.re - T::from_f64(dx) * width.clone();
@@ -607,10 +498,7 @@ where
 pub async fn move_view(dx: f64, dy: f64) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let mut fractal = FRACTAL.lock().unwrap();
-        match &mut *fractal {
-            Fractal::F64(f) => move_view_inner(f, dx, dy),
-            Fractal::F106(f) => move_view_inner(f, dx, dy),
-        }
+        with_fractal!(&mut *fractal, f => move_view_inner(f, dx, dy));
         fractal.adjust_precision();
     }).await;
 }
@@ -620,31 +508,18 @@ pub async fn move_view(dx: f64, dy: f64) {
 pub async fn zoom_view(level: i32, x: f64, y: f64) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let mut fractal = FRACTAL.lock().unwrap();
-        match &mut *fractal {
-            Fractal::F64(f) => f.canvas_mut().zoom_around_point(level, x, y),
-            Fractal::F106(f) => f.canvas_mut().zoom_around_point(level, x, y),
-        }
+        with_fractal!(&mut *fractal, f => f.canvas_mut().zoom_around_point(level, x, y));
         fractal.adjust_precision();
     }).await;
 }
 
-fn render_tile_inner<T, C>(fr: &FractalInner<T>, fo: &FormulacInner<C>, x: u32, y: u32, w: u32, h: u32) -> Vec<u16>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-    C: ComplexNum<Real = T> + From<Complex<T>> + Div<Output = C>
-        + Gamma + Digamma + Send + Sync + 'static,
-{
+fn render_direct<T: Precision>(fr: &FractalInner<T>, rect: &Rect) -> Vec<u16> {
     let pixel = DirectCalc {
-        map: NewtonMap::new(fo.newton().clone(), C::one()),
-        view: View {
-            center: C::from(fr.canvas().center().clone()),
-            width: fr.canvas().width_f64(),
-            size: fr.canvas().size(),
-        },
+        map: NewtonMap::new(fr.formulac().newton().clone(), T::Complex::one()),
+        view: fr.view(),
         max_itr: fr.max_iter(),
     };
-    btm::calc_rect(&pixel, &Rect { x, y, width: w, height: h })
+    btm::calc_rect(&pixel, rect)
 }
 
 /// # 指定された矩形領域のデータのみを生成して返す
@@ -661,7 +536,7 @@ where
 #[tauri::command]
 pub async fn render_tile(x: u32, y: u32, w: u32, h: u32) -> Result<Response, String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
-        to_le_bytes(&snapshot().render(x, y, w, h))
+        to_le_bytes(&snapshot().render(&Rect { x, y, width: w, height: h }))
     }).await;
 
     match result {
@@ -709,12 +584,7 @@ fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
     rgba
 }
 
-fn save_png_get_data<T>(f: &FractalInner<T>) -> Result<(String, u32, u16), String>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign
-        + Serialize,
-{
+fn save_png_get_data<T: Precision>(f: &FractalInner<T>) -> Result<(String, u32, u16), String> {
     let size = f.canvas().size() as u32;
     let max_iter = f.max_iter();
     let metadata = serde_json::to_string(f)
@@ -731,14 +601,11 @@ pub async fn save_png(path: String) -> Result<(), String> {
 }
 
 fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
-    let (metadata, size, max_iter) = match fractal {
-        Fractal::F64(f) => save_png_get_data(f)?,
-        Fractal::F106(f) => save_png_get_data(f)?,
-    };
-    let enum_index = fractal.to_index();
+    let (metadata, size, max_iter) = with_fractal!(fractal, f => save_png_get_data(f)?);
+    let enum_index = fractal.level().index();
 
     let calc_data = {
-        let mut raw_data = fractal.render(0, 0, size, size);
+        let mut raw_data = fractal.render(&Rect { x: 0, y: 0, width: size, height: size });
         let size = size as usize;
 
         // canvasとy軸が反転しているので、行の順番を逆転させる
@@ -783,17 +650,11 @@ pub struct ImportResult {
     scale_str:  String,
 }
 
-fn import_from_png_build_fractal_inner<T>(metadata_text: &TEXtChunk, formulac: Formulac) -> Result<FractalInner<T>, String>
-where
-    T: RealMath + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign
-        + DeserializeOwned,
-{
+fn import_from_png_build_fractal_inner<T: Precision>(metadata_text: &TEXtChunk) -> Result<FractalInner<T>, String> {
     let mut f: FractalInner<T> = serde_json::from_str(&metadata_text.text)
         .map_err(|e| e.to_string())?;
 
-    // Formulacはserializeされないので、T に対応するものを設定する
-    f.formulac = formulac;
+    // Formulacはserializeされないので、数式文字列から作り直す
     let formula = f.formula().to_string();
     f.set_formula(&formula)
         .map_err(|e| e.to_string())?;
@@ -825,20 +686,14 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         // center_strとscale_strの取得時にFRACTALをlockするので、デッドロックしないように、
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
-        let mut fractal = match enum_index {
-            0 => Fractal::F64(import_from_png_build_fractal_inner(
-                metadata_text, Formulac::F64(FormulacInner::new()),
-            )?),
-            1 => Fractal::F106(import_from_png_build_fractal_inner(
-                metadata_text, Formulac::F106(FormulacInner::new()),
-            )?),
-            _ => return Err(format!("Invalid Generics Parameters ({}) in {}.", enum_index, &path)),
+        let level = Level::from_index(enum_index)
+            .ok_or_else(|| format!("Invalid Generics Parameters ({}) in {}.", enum_index, &path))?;
+        let mut fractal = match level {
+            Level::F64 => Fractal::F64(import_from_png_build_fractal_inner(metadata_text)?),
+            Level::F106 => Fractal::F106(import_from_png_build_fractal_inner(metadata_text)?),
         };
         fractal.adjust_precision();
-        let params = match &fractal {
-            Fractal::F64(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
-            Fractal::F106(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
-        };
+        let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()));
         *f = fractal;
         params
     };
@@ -855,6 +710,8 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::multi_precision::ComplexF106;
+    use formulac::core::ComplexNum;
 
     /// F64 と F106 で、数式とその導関数の値が f64 の精度で一致すること
     #[test]
@@ -868,10 +725,8 @@ mod tests {
         ];
 
         for formula in formulas {
-            let mut lo = FormulacInner::<Complex<f64>>::new();
-            let mut hi = FormulacInner::<ComplexF106>::new();
-            lo.set_formula(formula).unwrap();
-            hi.set_formula(formula).unwrap();
+            let lo = Formulac::<Complex<f64>>::new(formula).unwrap();
+            let hi = Formulac::<ComplexF106>::new(formula).unwrap();
 
             for (re, im) in [(0.7, 0.3), (1.8, -0.6), (-0.4, 1.2)] {
                 let z = [Complex::new(re, im)];
@@ -887,8 +742,7 @@ mod tests {
     /// 中心座標が、保存と読み込みで1ビットも変わらないこと
     #[test]
     fn f106_fractal_survives_png_metadata() {
-        let mut fr = Fractal::default();
-        fr.up();
+        let mut fr = Fractal::default().convert(Level::F106);
         let Fractal::F106(fr) = &mut fr else { unreachable!() };
         for i in 1..200 {
             let x = F106::from_f64(i as f64) / F106::from_f64(7.3);
@@ -897,12 +751,9 @@ mod tests {
 
             let (text, _, _) = save_png_get_data(fr).unwrap();
             let chunk = TEXtChunk { keyword: "FractalParameters".into(), text };
-            let loaded: FractalInner<F106> = import_from_png_build_fractal_inner(
-                &chunk, Formulac::F106(FormulacInner::new()),
-            ).unwrap();
+            let loaded: FractalInner<F106> = import_from_png_build_fractal_inner(&chunk).unwrap();
             assert_eq!(loaded.canvas().center(), fr.canvas().center());
             assert_eq!(loaded.formula(), "z^2 - 2");
-            assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
     }
 
@@ -946,13 +797,11 @@ mod tests {
 
         fractal.adjust_precision();
         let Fractal::F106(f) = &mut fractal else { panic!("f64 is not enough for 8192 px") };
-        assert!(matches!(f.formulac(), Formulac::F106(_)));
         assert_eq!((f.formula(), f.canvas().zoom_level, f.canvas().size()), ("z^4 - 1", ZOOM_LEVEL, 8192));
         f.canvas_mut().set_size(512);
 
         fractal.adjust_precision();
         let Fractal::F64(f) = &fractal else { panic!("f64 is enough for 512 px") };
-        assert!(matches!(f.formulac(), Formulac::F64(_)));
         assert_eq!((f.formula(), *f.canvas().center()), ("z^4 - 1", Complex::new(0.386, 0.427)));
     }
 
@@ -1005,14 +854,12 @@ mod tests {
         let text = |keyword: &str| reader.info().uncompressed_latin1_text.iter()
             .find(|chunk| chunk.keyword == keyword).unwrap().clone();
         assert_eq!(text("Generics").text, "0");
-        let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(
-            &text("FractalParameters"), Formulac::F64(FormulacInner::new()),
-        ).unwrap();
+        let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(&text("FractalParameters")).unwrap();
         assert_eq!((loaded.formula(), loaded.max_iter()), ("z^4 - 1", MAX_ITER));
 
         // 画像は上端が先頭で、計算結果は下端が先頭になっている
         let size = usize::from(SIZE);
-        let data = Fractal::F64(loaded).render(0, 0, SIZE.into(), SIZE.into());
+        let data = Fractal::F64(loaded).render(&Rect { x: 0, y: 0, width: SIZE.into(), height: SIZE.into() });
         let expected: Vec<u8> = data.chunks(size).rev().flatten()
             .flat_map(|&iter| jet(f64::from(iter) / f64::from(MAX_ITER)))
             .collect();
