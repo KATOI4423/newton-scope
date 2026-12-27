@@ -125,7 +125,8 @@ where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let [f, df] = newton.eval_with_scratch(&[z.clone()], scratch);
-    z - f / df * a
+    let step = f / df;
+    z - if a.is_one() { step } else { step * a }
 }
 
 #[inline]
