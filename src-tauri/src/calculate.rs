@@ -191,10 +191,19 @@ where
         STEP
     }
 
-    fn width(&self) -> T {
+    fn width_f64(&self) -> f64 {
         // 2.0 * 2.0^(-zoom_level * zoom_step) = 2.0^(-zoom_level * zoom_step + 1)
         //  └> [-1.0, 1.0].width() = 2.0
-        T::from_f64(2.0f64.powf(-self.zoom_level as f64 * Self::zoom_step() + 1.0))
+        2.0f64.powf(-self.zoom_level as f64 * Self::zoom_step() + 1.0)
+    }
+
+    fn width(&self) -> T {
+        T::from_f64(self.width_f64())
+    }
+
+    /// 隣り合うピクセルの間隔
+    fn pixel_width(&self) -> f64 {
+        self.width_f64() / f64::from(self.size)
     }
 
     fn scale(&self) -> T {
@@ -320,16 +329,32 @@ impl Fractal {
         }
     }
 
-    /// zoom levelの閾値を返す
+    /// 隣り合うピクセルを、f64 では十分に区別できないかどうかを判定する
+    fn needs_f106(&self) -> bool {
+        /// 隣り合うピクセルの間隔が、f64 の刻み幅の何倍以上必要か
+        const MIN_ULPS_PER_PIXEL: f64 = 4.0;
+
+        let (center, pixel) = match self {
+            Self::F64(f) => (*f.canvas().center(), f.canvas().pixel_width()),
+            Self::F106(f) => {
+                let center = f.canvas().center();
+                (Complex::new(center.re.to_f64(), center.im.to_f64()), f.canvas().pixel_width())
+            },
+        };
+        // 中心が 0 に近くても、反復の途中の値は 1 程度の大きさになるので、1 を下限とする
+        let magnitude = center.re.abs().max(center.im.abs()).max(1.0);
+        pixel < MIN_ULPS_PER_PIXEL * f64::EPSILON * magnitude
+    }
+
+    /// 表示範囲に合わせて、計算精度を切り替える
     ///
-    /// # Returns
-    ///  - std::ops::Range
-    ///    - min: 計算精度を1段階粗くする閾値
-    ///    - max: 計算精度を1段階細かくする閾値
-    const fn zoom_threshold(&self) -> std::ops::Range<i64> {
-        match self {
-            Self::F64(_) => std::ops::Range { start: 0, end: 350 },
-            Self::F106(_) => std::ops::Range { start: 351, end: 700 },
+    /// 表示範囲または画像サイズを変更した後に呼ぶ
+    fn adjust_precision(&mut self) {
+        // TODO: F106 でも不足する場合のために、更に高精度な型の実装
+        if self.needs_f106() {
+            self.up();
+        } else {
+            self.down();
         }
     }
 
@@ -547,10 +572,12 @@ pub fn set_max_iter(max_iter: u16) {
 
 #[tauri::command]
 pub fn set_size(size: u16) {
-    match &mut *FRACTAL.lock().unwrap() {
+    let mut fractal = FRACTAL.lock().unwrap();
+    match &mut *fractal {
         Fractal::F64(f) => f.canvas_mut().set_size(size),
         Fractal::F106(f) => f.canvas_mut().set_size(size),
     }
+    fractal.adjust_precision();
 }
 
 // Tの差を吸収するために別関数にする
@@ -570,10 +597,12 @@ where
 #[tauri::command]
 pub async fn move_view(dx: f64, dy: f64) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
-        match &mut *FRACTAL.lock().unwrap() {
+        let mut fractal = FRACTAL.lock().unwrap();
+        match &mut *fractal {
             Fractal::F64(f) => move_view_inner(f, dx, dy),
             Fractal::F106(f) => move_view_inner(f, dx, dy),
         }
+        fractal.adjust_precision();
     }).await;
 }
 
@@ -582,36 +611,11 @@ pub async fn move_view(dx: f64, dy: f64) {
 pub async fn zoom_view(level: i32, x: f64, y: f64) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let mut fractal = FRACTAL.lock().unwrap();
-        let std::ops::Range { start: zoom_min, end: zoom_max } = fractal.zoom_threshold();
-
-        enum Precision {
-            Up, Down, AsIs,
-        }
-        let mut is_precision = Precision::AsIs;
-
         match &mut *fractal {
-            Fractal::F64(f) => {
-                f.canvas_mut().zoom_around_point(level, x, y);
-                if f.canvas().zoom_level.abs() as i64 > zoom_max {
-                    is_precision = Precision::Up;
-                }
-            },
-            Fractal::F106(f) => {
-                f.canvas_mut().zoom_around_point(level, x, y);
-                let zoom_level = f.canvas().zoom_level.abs() as i64;
-                if zoom_level > zoom_max {
-                    // TODO: 更に高精度な型の実装
-                } else if zoom_level < zoom_min {
-                    is_precision = Precision::Down;
-                }
-            },
+            Fractal::F64(f) => f.canvas_mut().zoom_around_point(level, x, y),
+            Fractal::F106(f) => f.canvas_mut().zoom_around_point(level, x, y),
         }
-
-        match is_precision {
-            Precision::AsIs => (),
-            Precision::Up => fractal.up(),
-            Precision::Down => fractal.down(),
-        }
+        fractal.adjust_precision();
     }).await;
 }
 
@@ -803,7 +807,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         // center_strとscale_strの取得時にFRACTALをlockするので、デッドロックしないように、
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
-        let fractal = match enum_index {
+        let mut fractal = match enum_index {
             0 => Fractal::F64(import_from_png_build_fractal_inner(
                 metadata_text, Formulac::F64(FormulacInner::new()),
             )?),
@@ -812,6 +816,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
             )?),
             _ => return Err(format!("Invalid Generics Parameters ({}) in {}.", enum_index, &path)),
         };
+        fractal.adjust_precision();
         let params = match &fractal {
             Fractal::F64(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
             Fractal::F106(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
@@ -881,6 +886,56 @@ mod tests {
             assert_eq!(loaded.formula(), "z^2 - 2");
             assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
+    }
+
+    fn fractal_at(zoom_level: i32, size: u16, re: f64, im: f64) -> Fractal {
+        let canvas = Canvas { center: Complex::new(re, im), zoom_level, size };
+        let mut fractal = Fractal::F64(FractalInner { canvas, ..Default::default() });
+        fractal.adjust_precision();
+        fractal
+    }
+
+    /// f64 で計算する範囲では、どの画像サイズでも、隣り合うピクセルの座標を区別できること
+    #[test]
+    fn f64_is_used_only_while_pixels_are_distinct() {
+        for size in [256, 512, 1024, 2048, 4096, 8192] {
+            for (re, im) in [(0.0, 0.0), (0.386, 0.427), (-1.9, 0.1), (100.0, -3.0)] {
+                let mut switched = false;
+                for zoom_level in -400..=400 {
+                    match fractal_at(zoom_level, size, re, im) {
+                        Fractal::F64(f) => {
+                            assert!(!switched, "{size}px at ({re}, {im}): back to f64 at {zoom_level}");
+                            let pixel = f.canvas().pixel_width();
+                            assert!((re + pixel) - re > pixel * 0.5 && (re + pixel) - re < pixel * 1.5);
+                            assert!((im + pixel) - im > pixel * 0.5 && (im + pixel) - im < pixel * 1.5);
+                        },
+                        Fractal::F106(_) => switched = true,
+                    }
+                }
+                assert!(switched, "{size}px at ({re}, {im})");
+            }
+        }
+    }
+
+    /// 画像サイズの変更だけでも精度が切り替わり、設定が引き継がれること
+    #[test]
+    fn precision_follows_image_size() {
+        const ZOOM_LEVEL: i32 = 320;
+        let mut fractal = fractal_at(ZOOM_LEVEL, 512, 0.386, 0.427);
+        let Fractal::F64(f) = &mut fractal else { panic!("f64 is enough for 512 px") };
+        f.set_formula("z^4 - 1").unwrap();
+        f.canvas_mut().set_size(8192);
+
+        fractal.adjust_precision();
+        let Fractal::F106(f) = &mut fractal else { panic!("f64 is not enough for 8192 px") };
+        assert!(matches!(f.formulac(), Formulac::F106(_)));
+        assert_eq!((f.formula(), f.canvas().zoom_level, f.canvas().size()), ("z^4 - 1", ZOOM_LEVEL, 8192));
+        f.canvas_mut().set_size(512);
+
+        fractal.adjust_precision();
+        let Fractal::F64(f) = &fractal else { panic!("f64 is enough for 512 px") };
+        assert!(matches!(f.formulac(), Formulac::F64(_)));
+        assert_eq!((f.formula(), *f.canvas().center()), ("z^4 - 1", Complex::new(0.386, 0.427)));
     }
 
     /// 色の表を引いた結果が、ピクセルごとに計算した色と一致すること
