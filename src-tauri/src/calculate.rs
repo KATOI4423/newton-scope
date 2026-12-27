@@ -378,11 +378,33 @@ impl Fractal {
             Self::F106(_) => (), // 最大値
         }
     }
+
+    /// 指定された矩形領域の反復回数を計算する
+    fn render(&self, x: u32, y: u32, w: u32, h: u32) -> Vec<u16> {
+        match self {
+            Self::F64(fr) => {
+                let Formulac::F64(fo) = fr.formulac() else { unreachable!() };
+                render_tile_inner(fr, fo, x, y, w, h)
+            },
+            Self::F106(fr) => {
+                let Formulac::F106(fo) = fr.formulac() else { unreachable!() };
+                render_tile_inner(fr, fo, x, y, w, h)
+            },
+        }
+    }
 }
 
 static FRACTAL: Lazy<Mutex<Fractal>> = Lazy::new(|| {
     Mutex::new(Fractal::default())
 });
+
+/// 現在のFRACTALを複製する
+///
+/// 重い計算の間ロックを保持すると、メインスレッドで動く同期コマンドも待たされて、画面が固まる。
+/// そのため、計算には複製を使う
+fn snapshot() -> Fractal {
+    FRACTAL.lock().unwrap().clone()
+}
 
 /// FRACTALの初期化関数
 #[tauri::command]
@@ -620,16 +642,7 @@ where
 #[tauri::command]
 pub async fn render_tile(x: u32, y: u32, w: u32, h: u32) -> Result<Vec<u16>, String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
-        match &*FRACTAL.lock().unwrap() {
-            Fractal::F64(fr) => {
-                let Formulac::F64(fo) = fr.formulac() else { unreachable!() };
-                render_tile_inner(fr, fo, x, y, w, h)
-            },
-            Fractal::F106(fr) => {
-                let Formulac::F106(fo) = fr.formulac() else { unreachable!() };
-                render_tile_inner(fr, fo, x, y, w, h)
-            },
-        }
+        snapshot().render(x, y, w, h)
     }).await;
 
     match result {
