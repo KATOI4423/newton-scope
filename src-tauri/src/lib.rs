@@ -22,6 +22,7 @@ pub fn run() {
       calculate::get_default_formula,
       calculate::get_default_size,
       calculate::get_default_max_iter,
+      calculate::get_precision_str,
       calculate::get_center_str,
       calculate::get_scale_str,
       calculate::get_size,

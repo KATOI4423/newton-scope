@@ -65,6 +65,14 @@ impl Level {
         std::iter::successors(Some(Self::LOWEST), |level| level.higher())
     }
 
+    /// 画面に表示する名前
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::F64 => "f64",
+            Self::F106 => "F106",
+        }
+    }
+
     const fn epsilon(self) -> f64 {
         match self {
             Self::F64 => <f64 as RealMath>::EPSILON,
@@ -166,6 +174,13 @@ mod tests {
             assert_eq!(Level::from_index(index), Some(level));
         }
         assert_eq!(Level::from_index(Level::all().count()), None);
+    }
+
+    /// 画面の表示だけで精度を区別できること
+    #[test]
+    fn level_names_are_distinct() {
+        let names: std::collections::HashSet<_> = Level::all().map(Level::name).collect();
+        assert_eq!(names.len(), Level::all().count());
     }
 
     #[test]

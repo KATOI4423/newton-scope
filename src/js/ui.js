@@ -13,6 +13,7 @@ const elements = {
     wrap:       document.querySelector('.canvas-wrap'),
     canvas:     document.getElementById('fractal'),
     coords:     document.querySelector('.coords'),
+    precision:  document.getElementById('precision'),
     center:     document.getElementById('center'),
     scale:      document.getElementById('scale'),
     fexpr:      document.getElementById('fexpr'),
@@ -134,7 +135,8 @@ async function applyDefault() {
     updateMaxIter(defaultMaxIter);
     state.prevMaxIter = defaultMaxIter;
 
-    await Promise.all([updateInfoStr(), invoke("set_size", { size: defaultSize })]);
+    await invoke("set_size", { size: defaultSize });
+    await updateInfoStr();
     await withSpinner(async () => updateTile(defaultSize, defaultSize));
 }
 
@@ -201,12 +203,14 @@ async function initialize() {
 
 // ----- Update Logic --------------------------
 
-/** CenterとScaleの情報を更新する */
+/** 計算精度とCenterとScaleの情報を更新する */
 async function updateInfoStr() {
-    const [center, scale] = await Promise.all([
+    const [precision, center, scale] = await Promise.all([
+        invoke("get_precision_str"),
         invoke("get_center_str"),
         invoke("get_scale_str")
     ]);
+    elements.precision.textContent = precision;
     elements.center.textContent = center;
     elements.scale.textContent = scale;
 }
@@ -503,6 +507,7 @@ elements.presetSize.addEventListener('change', async () => {
     await enqueueRender(async () => {
         setSize(size);
         await invoke("set_size", { size });
+        await updateInfoStr(); // 画像サイズによって計算精度が変わる
         await withSpinner(async () => updateTile(size, size));
     });
 });
@@ -579,6 +584,7 @@ async function importPng(path) {
     let formula = "";
     let size = 0;
     let maxIter = 0;
+    let precision = "";
     let center = "";
     let scale = "";
 
@@ -588,6 +594,7 @@ async function importPng(path) {
         formula = importResults.formula;
         size = Number(importResults.size);
         maxIter = Number(importResults.maxIter);
+        precision = importResults.precisionStr;
         center = importResults.centerStr;
         scale = importResults.scaleStr;
     } catch (error) {
@@ -603,6 +610,7 @@ async function importPng(path) {
     setSize(size);
 
     syncMaxIterInputs(maxIter); updateMaxIter(maxIter); state.prevMaxIter = maxIter;
+    elements.precision.textContent = precision;
     elements.center.textContent = center;
     elements.scale.textContent = scale;
 

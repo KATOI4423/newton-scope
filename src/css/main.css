@@ -49,6 +49,12 @@ canvas {
     color: #444;
 }
 
+/* 精度の名前の長さが変わっても、後ろの Center と Scale が動かないようにする */
+#precision {
+    display: inline-block;
+    min-width: 2.8em;
+}
+
 /* control pannel */
 
 .controls {

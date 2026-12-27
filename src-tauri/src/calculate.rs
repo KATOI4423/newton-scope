@@ -473,6 +473,12 @@ pub fn get_scale_str() -> String {
     with_fractal!(&*FRACTAL.lock().unwrap(), f => format_with_decimal(&f.canvas().scale()))
 }
 
+/// 座標の計算に使っている精度の名前を返す
+#[tauri::command]
+pub fn get_precision_str() -> &'static str {
+    FRACTAL.lock().unwrap().level().name()
+}
+
 #[tauri::command]
 pub fn get_default_size() -> i32 {
     default::CANVAS_SIZE.into()
@@ -705,6 +711,7 @@ pub struct ImportResult {
     formula:    String,
     size:       u32,
     max_iter:   u16,
+    precision_str: &'static str,
     center_str: String,
     scale_str:  String,
 }
@@ -761,6 +768,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         formula,
         size,
         max_iter,
+        precision_str: get_precision_str(),
         center_str: get_center_str(),
         scale_str: get_scale_str(),
     })
