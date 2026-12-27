@@ -17,7 +17,15 @@ vec3 jet(float t) {
     return vec3(r, g, b);
 }
 
+// 画像を先に動かしたときにできる、未計算の領域の色
+const vec3 UNCALCULATED_COLOR = vec3(0.15);
+
 void main() {
+    if (any(lessThan(v_uv, vec2(0.0))) || any(greaterThan(v_uv, vec2(1.0)))) {
+        outColor = vec4(UNCALCULATED_COLOR, 1.0);
+        return;
+    }
+
     uint val = texture(u_tex, v_uv).r;
     float t = float(val) / u_max_iter;
     outColor = vec4(jet(t), 1.0);

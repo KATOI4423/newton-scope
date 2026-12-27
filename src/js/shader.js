@@ -13,11 +13,9 @@ const fbo = {
     read: null,
     draw: null,
 };
-const shiftOffset = {
-    x:  0.0,
-    y:  0.0,
-    location: null,
-};
+
+/** 移動後の計算がこの時間[msec]を超えたら、計算の完了を待たずに画像だけを先に動かす */
+const PREVIEW_DELAY_MSEC = 100;
 
 /**
  * WebGL2初期化関数
@@ -144,7 +142,7 @@ function initTexture() {
     gl.uniform1i(uniforms.u_tex, 0);
 
     // 描写毎にu_shift_offsetの値が変わるので、値の設定はrenderFrameに任せる
-    shiftOffset.location = gl.getUniformLocation(program, "u_shift_offset");
+    uniforms.u_shift_offset = gl.getUniformLocation(program, "u_shift_offset");
 
     // Uint16Array (2Byte) のデータ転送時、幅が奇数だとアライメントズレが発生するため、
     // パッキングのアライメントを 1Byte に設定して防ぐ
@@ -177,6 +175,7 @@ export function resizeTexture(size) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16UI, size, size, 0, gl.RED_INTEGER, gl.UNSIGNED_SHORT, null);
 
     gl.bindTexture(gl.TEXTURE_2D, texture.front);
+    renderFrame(); // canvasのサイズ変更で消えた画面を塗り直す
 }
 
 /**
@@ -354,49 +353,39 @@ export async function updateTile(pixelDx, pixelDy) {
         return;
     }
 
-    slideCopyTexture(totalSize, pixelDx, pixelDy);
-    switchTexture();
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture.front);
-
-    shiftOffset.x = 0.0; shiftOffset.y = 0.0;
+    // 描きかけの画像を見せないように、計算が終わってから、画像の移動と空白の描画をまとめて行う
+    // ただし、計算が長引くと固まったように見えるので、その場合は画像だけを先に動かす
+    const previewTimer = setTimeout(() => {
+        // canvasのy軸は上方向が正のため、yの符号を反転する
+        renderFrame(pixelDx / totalSize, -pixelDy / totalSize);
+    }, PREVIEW_DELAY_MSEC);
 
     const requests = calc_request_rects(pixelDx, pixelDy, totalSize);
-    if (requests.length === 0) {
-        renderFrame();
-        return;
+    let tiles;
+    try {
+        tiles = await Promise.all(requests.map(fetchTile));
+    } finally {
+        clearTimeout(previewTimer);
     }
 
-    const updatePromises = requests.map(async (req) => {
-        const array = await fetchTile(req);
-        updateTexture(array, req.w, req.h, req.x, req.y);
-    });
-
-    await Promise.all(updatePromises);
+    slideCopyTexture(totalSize, pixelDx, pixelDy);
+    switchTexture();
+    requests.forEach((req, i) => updateTexture(tiles[i], req.w, req.h, req.x, req.y));
 
     renderFrame();
 }
 
 /**
- * 毎フレームの描画更新
+ * 画面を描画する. 毎フレームではなく、表示内容が変わったときだけ呼ぶ
+ * @param {number} shiftX 画像を右にずらす量 (画面の幅に対する比率)
+ * @param {number} shiftY 画像を上にずらす量 (画面の高さに対する比率)
  * @returns {void}
  */
-function renderFrame() {
+function renderFrame(shiftX = 0.0, shiftY = 0.0) {
     if (!gl) return;
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (shiftOffset.location) {
-        gl.uniform2f(shiftOffset.location, shiftOffset.x, shiftOffset.y);
-    }
+    gl.uniform2f(uniforms.u_shift_offset, shiftX, shiftY);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
-}
-
-function startRenderLoop() {
-    function loop() {
-        renderFrame();
-        requestAnimationFrame(loop);
-    }
-    loop();
 }
 
 /**
@@ -415,5 +404,4 @@ export async function initGLSetup() {
     updateMaxIter(maxIter);
 
     await updateTile(0, 0);
-    startRenderLoop();
 }
