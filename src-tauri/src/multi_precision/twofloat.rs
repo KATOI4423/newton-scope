@@ -778,3 +778,31 @@ mod formulac_tests {
         assert_eq!(df.eval(&args), parts(-4.5, 6.0));
     }
 }
+
+/// 初等関数の値を、より高精度な MD<256> の値と比較する
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+
+    type M = MD<256>;
+
+    const EPSILON: f64 = 1e-30;
+
+    fn to_md(x: F106) -> M {
+        M::from_f64(x.inner.hi()) + M::from_f64(x.inner.lo())
+    }
+
+    /// 桁数の少ない小数も、F106 の精度で読み込めること
+    #[test]
+    fn parse_decimal() {
+        for (s, num, den) in [("0.1", 1.0, 10.0), ("0.3", 3.0, 10.0), ("1e-30", 1.0, 1e30), ("-2.5", -5.0, 2.0),
+                              ("0.3333", 3333.0, 10000.0), ("123456789", 123456789.0, 1.0)] {
+            let expected = M::from_f64(num) / M::from_f64(den);
+            // 1e30 は f64 で正確に表せないので、f64 の精度で比較する
+            let tolerance = if den == 1e30 { 1e-16 } else { EPSILON };
+            let actual = F106::from_str(s).unwrap();
+            let error = ((to_md(actual) - expected.clone()) / expected).abs().to_f64();
+            assert!(error < tolerance, "{s}: relative error = {error:e}");
+        }
+    }
+}

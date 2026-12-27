@@ -526,7 +526,11 @@ impl <const N: usize> Zero for MD<N> {
 impl <const N: usize> Num for MD<N> {
     type FromStrRadixErr = dashu_base::error::ParseError;
     fn from_str_radix(str: &str, radix: u32) -> Result<Self, Self::FromStrRadixErr> {
-        let dec = FBig::<HalfAway, 10>::from_str_radix(str, radix)?;
+        // 読み込んだ値の精度は文字列の桁数になり、そのまま2進数に変換すると "0.1" などが数bitに丸められる
+        // N bit 分の10進桁数(log10(2) < 0.302)に余裕を加えた精度に広げてから変換する
+        let digits = N * 302 / 1000 + 5;
+        let dec = FBig::<HalfAway, 10>::from_str_radix(str, radix)?
+            .with_precision(digits).value();
         Ok(Self::from(dec.with_rounding::<HalfAway>().with_base::<2>().value()))
     }
 }

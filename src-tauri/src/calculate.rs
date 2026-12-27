@@ -813,7 +813,7 @@ mod tests {
     fn f64_and_f106_formulas_agree() {
         const EPSILON: f64 = 1e-10;
         let formulas = [
-            "z^3 - 1", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "PI * z + E",
+            "z^3 - 1", "z^3 - 0.1", "1.1 * z", "z^0.3333", "1.0e-3 + z", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "PI * z + E",
             "sin(z)", "cos(z)", "tan(z)", "asin(z)", "acos(z)", "atan(z)",
             "sinh(z)", "cosh(z)", "tanh(z)", "asinh(z)", "acosh(z)", "atanh(z)",
             "exp(z)", "ln(z)", "log10(z)", "sqrt(z)", "sin(z) * cos(z)",
