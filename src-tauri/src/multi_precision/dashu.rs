@@ -676,6 +676,7 @@ impl <const N: usize> Real for MD<N> {
 }
 
 impl <const N: usize> RealMath for MD<N> {
+    const EXCEEDS_F64_RANGE: bool = true;
     const EPSILON: f64 = {
         let (mut epsilon, mut n) = (2.0, 0);
         while n < N {

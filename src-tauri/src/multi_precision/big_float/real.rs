@@ -57,6 +57,8 @@ impl<const N: usize> RealMath for BigFloat<N> {
         epsilon
     };
 
+    const EXCEEDS_F64_RANGE: bool = true;
+
     fn from_f64(v: f64) -> Self { Self::from_f64(v) }
     fn to_f64(&self) -> f64 { Self::to_f64(*self) }
     fn fract(self) -> Self { self - self.trunc() }

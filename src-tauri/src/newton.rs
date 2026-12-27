@@ -45,9 +45,23 @@ impl<C: CalcComplex> NewtonMap<C> {
     pub fn step(&self, z: C, scratch: &mut Scratch<C>) -> C {
         #[allow(clippy::cloned_ref_to_slice_refs, reason = "引数が固定長配列の参照で、slice::from_ref では渡せないため")]
         let [f, df] = self.formula.eval_with_scratch(&[z.clone()], scratch);
+        if C::Real::EXCEEDS_F64_RANGE && is_overflow(&f, &df) {
+            return C::from_c64(f64::NAN.into());
+        }
         let step = f / df;
         z - if self.coeff.is_one() { step } else { step * self.coeff.clone() }
     }
+}
+
+/// # f / df が、f64 ではオーバーフローして計算できないかどうかを判定する
+///
+/// f64 より指数の範囲が広い型では計算を続けられるが、f64 に切り替えて計算した結果と一致しなくなるので、
+/// どの精度でも計算できないとみなす
+#[inline]
+fn is_overflow<C: CalcComplex>(f: &C, df: &C) -> bool {
+    // 複素数の除算 f * conj(df) / |df|^2 に現れる値
+    let (f, df) = (f.to_c64(), df.to_c64());
+    !((f * df.conj()).is_finite() && df.norm_sqr().is_finite())
 }
 
 /// 画像全体が表す、複素数平面上の正方形の範囲
@@ -343,5 +357,27 @@ mod tests {
         let mut scratch = newton.new_scratch();
         let z = ComplexF106::from_parts(F106::from_f64(-0.609375), F106::from_f64(-0.75));
         assert!(calc_escape_time(z, &newton, &mut scratch, 64) < 20);
+    }
+
+    /// f64 の範囲を超える値の扱いが、指数の範囲が広い型でも同じこと
+    ///
+    /// |z| が極めて大きいと、f / f' が 1 程度でも相対誤差の条件を満たし、収束したと誤って判定され得る
+    #[test]
+    fn overflow_never_converges_in_any_precision() {
+        use crate::multi_precision::{ComplexF106, WrappedComplex, F256, F512};
+
+        fn check<C: CalcComplex>() {
+            const MAX_ITR: u16 = 64;
+            for (formula, z) in [("exp(-z) - 1", -2.0e4), ("exp(-z) - 1", -400.0), ("z^3 - 1", 1.0e90)] {
+                let newton = map::<C>(formula);
+                let z = C::from_c64(Complex::new(z, 0.5));
+                let actual = calc_escape_time(z.clone(), &newton, &mut newton.new_scratch(), MAX_ITR);
+                assert_eq!(actual, MAX_ITR, "{formula} at {z:?}");
+            }
+        }
+        check::<Complex<f64>>();
+        check::<ComplexF106>();
+        check::<WrappedComplex<F256>>();
+        check::<WrappedComplex<F512>>();
     }
 }

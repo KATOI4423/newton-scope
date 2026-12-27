@@ -36,6 +36,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     /// The difference between 1 and the next larger value.
     const EPSILON: f64;
 
+    /// Whether the type can represent values beyond the range of [`f64`].
+    const EXCEEDS_F64_RANGE: bool = false;
+
     // Basic
     /// Creates a value from an [`f64`].
     fn from_f64(v: f64) -> Self;
