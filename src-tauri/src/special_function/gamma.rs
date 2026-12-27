@@ -1080,7 +1080,8 @@ const DIGAMMA_BERNOULLI: [(f64, f64); 101] = [
 
 impl Digamma for Complex<F106> {
     fn digamma(&self) -> Self {
-        const ASYMPTOTIC_THRESHOLD: f64 = 48.0;
+        // |w| >= 20 なら、漸近展開は20項程度で 1e-32 以下に収束する
+        const ASYMPTOTIC_THRESHOLD: f64 = 20.0;
         let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
         let (mut w, flag) = if self.re >= asymptotic_threshold {
             (*self, DiggammaFlag::empty())
@@ -1248,7 +1249,7 @@ mod digamma_f106_tests {
     ) -> Complex<F106> {
         record_f106(trace, format!("{prefix}.input"), z);
 
-        const ASYMPTOTIC_THRESHOLD: f64 = 48.0;
+        const ASYMPTOTIC_THRESHOLD: f64 = 20.0;
         let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
         let (mut w, flag) = if z.re >= asymptotic_threshold {
             (*z, DiggammaFlag::empty())
@@ -1340,7 +1341,7 @@ mod digamma_f106_tests {
     ) -> Complex<MD<128>> {
         record_md128(trace, format!("{prefix}.input"), z);
 
-        let threshold = MD::<128>::from(48);
+        let threshold = MD::<128>::from(20);
         let (mut w, flag) = if z.re >= threshold {
             (z.clone(), DiggammaFlag::empty())
         } else if z.re >= MD::<128>::from_f64(0.5) {
