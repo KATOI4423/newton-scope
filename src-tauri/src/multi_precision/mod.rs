@@ -274,24 +274,25 @@ impl<T: RealMath> ComplexMath for Complex<T> {
     }
 
     fn asin(self) -> Self {
+        // Im(z) > 0 と負の実軸上では、 iz と sqrt(1 - z^2) が打ち消し合うので、 asin(z) = -asin(-z) を使う
+        if self.im > T::zero() || (self.im.is_zero() && self.re < T::zero()) {
+            return -((-self).asin());
+        }
+
         // asin(z) = -i ln(iz + sqrt(1 - z^2))
         let z = self;
         let z2 = z.clone() * z.clone(); // z^2
         let iz = Complex::new(-z.im, z.re);
-        let i = Complex::new(T::zero(), T::one());
         let one = Complex::new(T::one(), T::zero());
+        let w = (iz + (one - z2).sqrt()).ln();
 
-        -i * (iz + (one - z2).sqrt()).ln()
+        Complex::new(w.im, -w.re)
     }
 
     fn acos(self) -> Self {
-        // acos(z) = -i ln(z + i sqrt(1 - z^2))
-        let z = self;
-        let z2 = z.clone() * z.clone(); // z^2
-        let i = Complex::new(T::zero(), T::one());
-        let one = Complex::new(T::one(), T::zero());
-
-        -(i.clone()) * (z + i * (one - z2).sqrt()).ln()
+        // acos(z) = π/2 - asin(z)
+        let asin = self.asin();
+        Complex::new(T::frac_pi_2() - asin.re, -asin.im)
     }
 
     fn atan(self) -> Self {
@@ -350,6 +351,11 @@ impl<T: RealMath> ComplexMath for Complex<T> {
     }
 
     fn asinh(self) -> Self {
+        // Re(z) < 0 と負の虚軸上では、 z と sqrt(z^2 + 1) が打ち消し合うので、 asinh(z) = -asinh(-z) を使う
+        if self.re < T::zero() || (self.re.is_zero() && self.im < T::zero()) {
+            return -((-self).asinh());
+        }
+
         // asinh(z) = ln(z + sqrt(z^2 + 1))
         let one = Complex::new(T::one(), T::zero());
         (self.clone() + (self.clone() * self + one).sqrt()).ln()

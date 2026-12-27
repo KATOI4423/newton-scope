@@ -1073,6 +1073,12 @@ mod precision_tests {
             let error = (ComplexMath::abs(a - b).re / ComplexMath::abs(b).re).to_f64();
             assert!(error < 1e-28, "{name}: {a:?} != {b:?}");
         };
+        for z in [c(3.0, 1e6), c(3.0, -1e6), c(-1e6, 2.0), c(1e6, 2.0), c(0.3, 0.4),
+                  c(-1e6, 0.0), c(1e6, 0.0), c(0.0, -1e6), c(0.0, 1e6)] {
+            close(ComplexMath::sinh(ComplexMath::asinh(z)), z, "asinh");
+            close(ComplexMath::sin(ComplexMath::asin(z)), z, "asin");
+            close(ComplexMath::cos(ComplexMath::acos(z)), z, "acos");
+        }
         close(ComplexMath::tanh(c(1e3, 1.0)), c(1.0, 0.0), "tanh");
         close(ComplexMath::tanh(c(-1e3, 1.0)), c(-1.0, 0.0), "tanh");
         close(ComplexMath::tan(c(1.0, 1e3)), c(0.0, 1.0), "tan");
