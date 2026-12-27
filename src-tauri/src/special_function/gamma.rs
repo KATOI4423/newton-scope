@@ -30,7 +30,9 @@ impl Gamma for Complex<f64> {
     fn gamma(&self) -> Self {
         let z = if self.re.is_sign_negative() { Self::ONE - self } else { *self };
         const THRESHOLD_FOR_TAYLOR_EXPANSION_OF_INV_GAMMA: f64 = 1.45;
-        let result = if self.im.abs() < THRESHOLD_FOR_TAYLOR_EXPANSION_OF_INV_GAMMA {
+        // 実部が大きい場合は、漸化式の反復回数が膨大になる(2^53 以上では終了しない)ので、Stirling 級数を使う
+        const MAX_RE_FOR_RECURRENCE: f64 = 9.0;
+        let result = if self.im.abs() < THRESHOLD_FOR_TAYLOR_EXPANSION_OF_INV_GAMMA && z.re < MAX_RE_FOR_RECURRENCE {
             // w = z - floor(Re(z)) としてシフトするので、虚部の大きさだけを見る
             z.gamma_by_taylor_expansion()
         } else {
@@ -422,7 +424,9 @@ impl Gamma for Complex<F106> {
 
         let z = if self.re.is_sign_negative() { Self::from(F106::one()) - self } else { *self };
         let threshold_for_taylor_expansion_of_inv_gamma = F106::from_f64(1.35);
-        let result = if self.im.abs() < threshold_for_taylor_expansion_of_inv_gamma {
+        // 実部が大きい場合は、漸化式の反復回数が膨大になる(2^106 以上では終了しない)ので、Stirling 級数を使う
+        let max_re_for_recurrence = F106::from_f64(18.0);
+        let result = if self.im.abs() < threshold_for_taylor_expansion_of_inv_gamma && z.re < max_re_for_recurrence {
             // w = z - floor(Re(z)) としてシフトするので、虚部の大きさだけを見る
             z.gamma_by_taylor_expansion()
         } else {
@@ -1757,6 +1761,21 @@ mod precision_tests {
 
     fn c(re: f64, im: f64) -> Complex<F106> {
         Complex::new(F106::from_f64(re), F106::from_f64(im))
+    }
+
+    /// ニュートン法で到達しうる巨大な値でも、計算が終了すること
+    #[test]
+    fn gamma_terminates_for_huge_arguments() {
+        for x in [1e3, 1e16, 1e100, 1e300, f64::INFINITY, f64::NAN] {
+            for x in [x, -x] {
+                for im in [0.0, 0.5, 1e3] {
+                    let _ = Complex::new(x, im).gamma();
+                    let _ = Complex::new(x, im).digamma();
+                    let _ = c(x, im).gamma();
+                    let _ = c(x, im).digamma();
+                }
+            }
+        }
     }
 
     #[test]
