@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# 依存 crate の変更をコミットするときに、同梱するライセンス一覧を作り直して、同じコミットに含める
+#
+# 有効にするには、clone した後に一度だけ git config core.hooksPath .githooks を実行する
+
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+output=src-tauri/THIRD_PARTY_LICENSES.txt
+# 一覧の内容を決めるファイル
+set -- src-tauri/Cargo.lock src-tauri/about.toml scripts/third-party-licenses.mjs
+
+if git diff --cached --quiet -- "$@"; then
+    exit 0
+fi
+
+fail() {
+    printf 'pre-commit: %s\n' "$1" >&2
+    exit 1
+}
+
+# 一覧は作業ツリーから作るので、コミットする内容と違うと、食い違った一覧になる
+git diff --quiet -- "$@" src-tauri/Cargo.toml \
+    || fail "Stage or stash all changes to the following files: $* src-tauri/Cargo.toml"
+
+command -v node >/dev/null 2>&1 || fail 'Node.js is required to update the third party licenses'
+command -v cargo-about >/dev/null 2>&1 \
+    || fail 'cargo-about is required. Run: cargo install cargo-about --locked --version 0.9.3 --features cli'
+
+node scripts/third-party-licenses.mjs || fail "Failed to update $output"
+git add -- "$output"
