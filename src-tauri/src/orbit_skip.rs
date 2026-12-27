@@ -8,6 +8,7 @@
 
 use formulac::Scratch;
 use num_complex::Complex;
+use rayon::prelude::*;
 use std::f64::consts::TAU;
 
 use crate::btm::{
@@ -83,20 +84,44 @@ impl<C: CalcComplex> SkipCalc<C> {
             radius: w.hypot(h) / 2.0 * view.width / f64::from(view.size),
         };
         let start = skip_orbit(&high, view.point(x, y), disk.radius, max_itr);
-        Self { high, low, view, max_itr, disk, start }
-    }
-}
-
-impl<C: CalcComplex> PixelCalc for SkipCalc<C> {
-    type Scratch = (Scratch<C>, Scratch<C64>);
-
-    fn new_scratch(&self) -> Self::Scratch {
-        (self.high.new_scratch(), self.low.new_scratch())
+        let mut calc = Self { high, low, view, max_itr, disk, start };
+        if !calc.is_low_accurate(rect) {
+            calc.start.low_from = max_itr;
+        }
+        calc
     }
 
+    /// # f64 に切り替えても正しく計算できるかどうかを、一部のピクセルで確かめる
+    ///
+    /// 切り替える時点で隣り合うピクセルを区別できても、その後の反復で f64 では桁落ちする数式がある。
+    /// 例えば 1 - cos(z) は、根の近くで f と f' の両方が 0 に近づき、早く収束したと誤って判定される
+    fn is_low_accurate(&self, rect: &Rect) -> bool {
+        const PIXELS: u32 = 64;
+        /// 境界上のピクセルは、丸め誤差だけでも値が変わるので、少数の不一致は許容する
+        const MAX_MISMATCHES: usize = 2;
+        /// 黄金比の小数部. 倍数の小数部が均等に散らばるので、矩形内に偏りなくピクセルを選べる
+        const GOLDEN_RATIO: f64 = 0.618_033_988_749_894_9;
+
+        if self.start.low_from >= self.max_itr {
+            return true; // f64 を使わない
+        }
+
+        let mismatches = (0..PIXELS).into_par_iter()
+            .map_init(|| self.new_scratch(), |scratch, i| {
+                let (tx, ty) = ((f64::from(i) * GOLDEN_RATIO).fract(), (f64::from(i) + 0.5) / f64::from(PIXELS));
+                let x = rect.x + (tx * f64::from(rect.width)) as u32;
+                let y = rect.y + (ty * f64::from(rect.height)) as u32;
+                self.calc(x, y, scratch) != self.calc_from(self.max_itr, x, y, scratch)
+            })
+            .filter(|&is_mismatch| is_mismatch)
+            .count();
+        mismatches <= MAX_MISMATCHES
+    }
+
+    /// # 反復回数が low_from 以降の計算を f64 で行い、ピクセルの反復回数を求める
     #[inline]
-    fn calc(&self, x: u32, y: u32, (high_scratch, low_scratch): &mut Self::Scratch) -> u16 {
-        let Start { itr, low_from, ref image } = self.start;
+    fn calc_from(&self, low_from: u16, x: u32, y: u32, (high_scratch, low_scratch): &mut <Self as PixelCalc>::Scratch) -> u16 {
+        let Start { itr, ref image, .. } = self.start;
         let u = (self.view.offset(f64::from(x), f64::from(y)) - self.disk.offset) / self.disk.radius;
 
         let (itr, z) = if low_from <= itr {
@@ -110,6 +135,19 @@ impl<C: CalcComplex> PixelCalc for SkipCalc<C> {
             }
         };
         itr + calc_escape_time(z, &self.low, low_scratch, self.max_itr - itr)
+    }
+}
+
+impl<C: CalcComplex> PixelCalc for SkipCalc<C> {
+    type Scratch = (Scratch<C>, Scratch<C64>);
+
+    fn new_scratch(&self) -> Self::Scratch {
+        (self.high.new_scratch(), self.low.new_scratch())
+    }
+
+    #[inline]
+    fn calc(&self, x: u32, y: u32, scratch: &mut Self::Scratch) -> u16 {
+        self.calc_from(self.start.low_from, x, y, scratch)
     }
 }
 
@@ -194,7 +232,8 @@ impl<C: CalcComplex> Ring<C> {
         /// 円板の境界付近で収束するかどうかが分かれる場合に、f64 で比較する誤差の余裕
         const MARGIN: f64 = 1.0 + 1.0e-6;
 
-        // 正則関数の絶対値は円周上で最大になるので、円板内のどの点でも、次の2つが成り立つ
+        // 円板の像を多項式で表せる間は、z も step も円板内で正則なので、絶対値は円周上で最大になる。
+        // そのため、円板内のどの点でも、次の2つが成り立つ
         //  |z| <= max_norm, |step - mean_step| <= deviation
         let mean_step = (self.mean.clone() - next.mean.clone()).to_c64();
         let deviation = self.deltas.iter().zip(&next.deltas)
@@ -223,24 +262,43 @@ fn skip_orbit<C: CalcComplex>(map: &NewtonMap<C>, center: C, radius: f64, max_it
 
     // 反復する前の円板は、当てはめをしなくても正確に表せる
     let mut start = Start { itr: 0, low_from: max_itr, image: Image::identity(center, radius) };
+
+    // 周期軌道の検出. 方法は newton::iterate と同じ
+    const FIRST_CHECKPOINT: u16 = 8;
+    let mut checkpoint = ring.points.clone();
+    let mut next_checkpoint = FIRST_CHECKPOINT;
+
+    let mut can_skip = true;
     for itr in 0..max_itr {
         if !ring.is_finite() {
             break;
         }
 
-        if itr > 0 && let Some(image) = ring.image(&roots, tolerance) {
-            start = Start { itr, low_from: max_itr, image };
+        // 一度でも多項式で表せなくなったら、円板内に極などがあり、円周上の点だけでは収束を見落とし得る
+        if itr > 0 && can_skip {
+            match ring.image(&roots, tolerance) {
+                Some(image) => start = Start { itr, low_from: max_itr, image },
+                None => can_skip = false,
+            }
         }
         if ring.is_resolved_in_f64() {
             start.low_from = start.low_from.min(itr);
-            if start.itr < itr {
-                break; // もう多項式で表せず、f64 で計算できるので、これ以上先まで調べる必要はない
+            if !can_skip {
+                break; // f64 で計算できるので、これ以上先まで調べる必要はない
             }
         }
 
         let next = Ring::new(ring.points.iter().map(|z| map.step(z.clone(), &mut scratch)).collect());
-        if ring.may_converge(&next) {
+        // 多項式で表せない場合は早送りしないので、収束する点があってもよい
+        if can_skip && ring.may_converge(&next) {
             break;
+        }
+        if next.points == checkpoint {
+            break; // 以降も同じ軌道を繰り返す
+        }
+        if itr == next_checkpoint {
+            checkpoint = next.points.clone();
+            next_checkpoint = next_checkpoint.saturating_mul(2);
         }
         ring = next;
     }
@@ -256,7 +314,6 @@ mod tests {
     use crate::multi_precision::dashu::ComplexMD;
     use crate::newton::DirectCalc;
     use formulac::core::ComplexNum;
-    use rayon::prelude::*;
 
     const SIZE: u16 = 64;
     const MAX_ITR: u16 = 400;
@@ -425,6 +482,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// f と f' が同時に 0 に近づき、f64 では桁落ちする場合
+    #[test]
+    fn matches_direct_calculation_with_cancellation() {
+        // cosh(z) = cos(iz) なので、虚軸に沿って同じ構造が現れる
+        for (formula, axis) in [("1 - cos(z)", high(1.0, 0.0)), ("cosh(z) - 1", high(0.0, 1.0))] {
+            let center = fractal_point(&map(formula), high(0.5, 0.4) * axis, high(5.5, 0.3) * axis);
+            let mismatches = count_mismatches(formula, center, 1e-20, &WHOLE);
+            assert!(mismatches <= 4, "{formula}: {mismatches}");
+        }
+    }
+
+    /// 収束しない周期軌道に入る場合に、最大反復回数まで早送りの準備を続けないこと
+    #[test]
+    fn stops_skipping_on_periodic_orbit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        let probe = formulac::UserFn::new("probe", |[z]: [ComplexF106; ARITY]| {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            z
+        }).with_derivative([formulac::UserFn::new("probe'", |[_]: [ComplexF106; ARITY]| high(1.0, 0.0))]).unwrap();
+        // z = 0 付近は 0 -> 1 -> 0 -> ... の周期軌道に引き込まれる
+        let formula = formulac::Builder::<ComplexF106, ARITY>::new("probe(z)^3 - 2*z + 2", ["z"])
+            .with_user_functions([probe])
+            .compile_with_derivative_fused("z").unwrap();
+        skip_orbit(&NewtonMap::new(formula, high(1.0, 0.0)), high(0.01, 0.02), 1e-20, u16::MAX);
+
+        let calls_per_sample = CALLS.load(Ordering::Relaxed) / SAMPLES;
+        assert!(calls_per_sample < 200, "{calls_per_sample}");
     }
 
     /// 画像を分割して計算しても、全体を計算した結果と一致すること
