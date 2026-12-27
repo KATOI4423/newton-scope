@@ -28,11 +28,19 @@ use std::sync::{
 };
 use tauri::ipc::Response;
 
-use crate::btm;
+use crate::btm::{
+    self,
+    Rect,
+};
 use crate::multi_precision::{
     ComplexF106,
     F106,
     RealMath,
+};
+use crate::newton::{
+    DirectCalc,
+    NewtonMap,
+    View,
 };
 use crate::special_function::{
     gamma::{
@@ -627,15 +635,16 @@ where
     C: ComplexNum<Real = T> + From<Complex<T>> + Div<Output = C>
         + Gamma + Digamma + Send + Sync + 'static,
 {
-    btm::calc_rect(btm::CalcInfo::new(
-            x, y, w, h,
-            fr.max_iter(),
-            T::from_f64(fr.canvas().size() as f64),
-            C::from(fr.canvas().center().clone()),
-            fr.canvas().width(),
-            fo.newton().clone(),
-            C::one(),
-    ))
+    let pixel = DirectCalc {
+        map: NewtonMap::new(fo.newton().clone(), C::one()),
+        view: View {
+            center: C::from(fr.canvas().center().clone()),
+            width: fr.canvas().width_f64(),
+            size: fr.canvas().size(),
+        },
+        max_itr: fr.max_iter(),
+    };
+    btm::calc_rect(&pixel, &Rect { x, y, width: w, height: h })
 }
 
 /// # 指定された矩形領域のデータのみを生成して返す

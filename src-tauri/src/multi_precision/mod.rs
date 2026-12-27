@@ -2,7 +2,10 @@
 //!
 //! 多倍長浮動小数点をformulacで使用可能にするためのラッパー関数群
 
-use formulac::core::Real;
+use formulac::core::{
+    ComplexNum,
+    Real,
+};
 use num_complex::Complex;
 use num_traits::{
     Num,
@@ -28,6 +31,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     // Basic
     /// Creates a value from an [`f64`].
     fn from_f64(v: f64) -> Self;
+
+    /// Returns the nearest [`f64`].
+    fn to_f64(&self) -> f64;
 
     /// Returns the fractional part of the value.
     fn fract(self) -> Self;
@@ -120,6 +126,7 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
 
 impl RealMath for f64 {
     fn from_f64(v: f64) -> Self { v }
+    fn to_f64(&self) -> f64 { *self }
     fn fract(self) -> Self { self.fract() }
     fn trunc(self) -> Self { self.trunc() }
     fn is_sign_negative(&self) -> bool { f64::is_sign_negative(*self) }
@@ -152,6 +159,22 @@ impl RealMath for f64 {
     fn pow(self, rhs: Self) -> Self { self.powf(rhs) }
     fn powi(self, n: i32) -> Self { self.powi(n) }
 }
+
+/// フラクタルの計算に使う複素数型
+///
+/// 計算に必要な境界をまとめたもので、条件を満たす型には自動で実装される
+pub(crate) trait CalcComplex:
+    ComplexNum<Real: RealMath + Send + Sync> + std::ops::Div<Output = Self> + Send + Sync + 'static
+{
+    fn from_c64(z: Complex<f64>) -> Self {
+        Self::from_parts(Self::Real::from_f64(z.re), Self::Real::from_f64(z.im))
+    }
+}
+
+impl<C> CalcComplex for C
+where
+    C: ComplexNum<Real: RealMath + Send + Sync> + std::ops::Div<Output = C> + Send + Sync + 'static,
+{}
 
 /// 複素数の初等関数
 ///

@@ -687,6 +687,9 @@ impl <const N: usize> RealMath for MD<N> {
         value.into()
         // Self::ctx().with_precision(value.repr()).value().into()
     }
+    fn to_f64(&self) -> f64 {
+        MD::<N>::to_f64(self)
+    }
     fn fract(self) -> Self {
         self.value.fract().into()
     }

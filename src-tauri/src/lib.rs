@@ -1,6 +1,7 @@
 mod calculate;
 mod btm;
 mod multi_precision;
+mod newton;
 mod special_function;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
