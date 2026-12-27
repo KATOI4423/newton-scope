@@ -359,11 +359,17 @@ where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     const TASKS_RATE: usize = 8; // フラクタルは場所によって計算コストが大幅に異なるので、タスクを細かく分割するように補正をかける
-    let n = (rayon::current_num_threads() * TASKS_RATE).max(1) as u32;
+    const MIN_TASK_LEN: usize = 8; // 細かく分割しすぎると、境界追跡で内部の計算を省略できなくなる
     let w = info.width as usize;
     let h = info.height as usize;
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
 
     let is_horizontal = info.width > info.height;
+    let n = (rayon::current_num_threads() * TASKS_RATE)
+        .min(w.max(h) / MIN_TASK_LEN)
+        .max(1) as u32;
     let infos = create_split_infos(&info, n, is_horizontal);
 
     let mut buffer = vec![UNCALCULATED; w * h];
@@ -398,7 +404,16 @@ where
 mod tests {
     use super::*;
     use num_complex::Complex;
-    use num_traits::One;
+    use num_traits::{
+        One,
+        Zero,
+    };
+
+    fn info(w: u32, h: u32) -> CalcInfo<Complex<f64>> {
+        let newton = formulac::Builder::new("z^3 - 1", ["z"])
+            .compile_with_derivative_fused("z").unwrap();
+        CalcInfo::new(0, 0, w, h, 64, 512.0, Complex::zero(), 2.0, newton, Complex::one())
+    }
 
     #[test]
     fn split_evenly_covers_whole_range() {
@@ -410,6 +425,23 @@ mod tests {
                 next += size;
             }
             assert_eq!(next, len);
+        }
+    }
+
+    /// タスク数より小さい矩形でも panic せず、各ピクセルを個別に計算した値と一致すること
+    #[test]
+    fn calc_rect_of_small_sizes() {
+        for (w, h) in [(0, 5), (5, 0), (1, 1), (1, 40), (40, 1), (2, 3), (20, 156), (156, 20)] {
+            let result = calc_rect(info(w, h));
+            assert_eq!(result.len(), (w * h) as usize);
+
+            let info = info(w, h);
+            let mut scratch = info.newton.new_scratch();
+            let mismatch = result.iter().enumerate().filter(|(i, val)| {
+                let (x, y) = (*i as i64 % w as i64, *i as i64 / w as i64);
+                **val != calc_escape_time(info.get_complex(x, y), &info.coeff, &info.newton, &mut scratch, info.max_itr)
+            }).count();
+            assert_eq!(mismatch, 0, "{w}x{h}");
         }
     }
 
