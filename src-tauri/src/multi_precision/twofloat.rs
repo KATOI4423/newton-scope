@@ -16,10 +16,8 @@ use formulac::core::{
 use num_complex::Complex;
 use num_traits::{
     Float,
-    FromPrimitive,
     Num,
     ToPrimitive,
-    Inv,
     One,
     Zero,
 };
@@ -192,9 +190,17 @@ impl Mul for F106 {
 impl Div for F106 {
     type Output = Self;
     fn div(self, rhs: Self) -> Self::Output {
-        let x = rhs.inner.inv();
-        let x = x * (TwoFloat::from_u8(2).unwrap() - rhs.inner * x);
-        Self::from(self.inner * x)
+        // 筆算と同様に、f64 の商を剰余から順に3桁分求める
+        let (a, b) = (self.inner, rhs.inner);
+        let q1 = a.hi() / b.hi();
+        if !q1.is_finite() || !b.hi().is_finite() {
+            return Self::from_f64(q1);
+        }
+        let r = a - b * q1;
+        let q2 = r.hi() / b.hi();
+        let r = r - b * q2;
+        let q3 = r.hi() / b.hi();
+        Self::from(TwoFloat::new_add(q1, q2) + q3)
     }
 }
 
@@ -538,7 +544,13 @@ impl Mul for ComplexF106 {
 impl Div for ComplexF106 {
     type Output = Self;
     fn div(self, rhs: Self) -> Self::Output {
-        Self(self.0 / rhs.0)
+        // num_complex の除算は実数の除算が2回必要なので、逆数を1回だけ求めて掛ける
+        let (a, b) = (self.0, rhs.0);
+        let inv = F106::one() / (b.re * b.re + b.im * b.im);
+        Self(Complex::new(
+            (a.re * b.re + a.im * b.im) * inv,
+            (a.im * b.re - a.re * b.im) * inv,
+        ))
     }
 }
 
@@ -792,6 +804,18 @@ mod precision_tests {
         M::from_f64(x.inner.hi()) + M::from_f64(x.inner.lo())
     }
 
+    /// 下位 f64 も 0 でない値を使う
+    fn samples(scale: f64) -> impl Iterator<Item = F106> {
+        (-60..60).map(move |i| F106::from_f64((i as f64 + 0.37) * scale) / F106::from_f64(3.0))
+    }
+
+    fn check(name: &str, x: F106, actual: F106, expected: M) {
+        let error = ((to_md(actual) - expected.clone()) / expected).abs().to_f64();
+        // exp などでは、x 自体の丸め誤差が |x| 倍に拡大される
+        let tolerance = EPSILON * x.to_f64().abs().clamp(1.0, 1e3);
+        assert!(error < tolerance, "{name}({:e}): relative error = {error:e}", x.to_f64());
+    }
+
     /// 桁数の少ない小数も、F106 の精度で読み込めること
     #[test]
     fn parse_decimal() {
@@ -803,6 +827,16 @@ mod precision_tests {
             let actual = F106::from_str(s).unwrap();
             let error = ((to_md(actual) - expected.clone()) / expected).abs().to_f64();
             assert!(error < tolerance, "{s}: relative error = {error:e}");
+        }
+    }
+
+    #[test]
+    fn division() {
+        for scale in [1e-100, 1.0, 1e100] {
+            for x in samples(scale) {
+                let y = F106::from_f64(0.7) / F106::from_f64(1.1);
+                check("div", x, y / x, to_md(y) / to_md(x));
+            }
         }
     }
 }
