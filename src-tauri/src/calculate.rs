@@ -144,6 +144,37 @@ impl<T: Precision> Canvas<T> {
         self.center += delta;
     }
 
+    /// # 計算精度が足りる範囲で、できるだけ level に近い段階までズームする
+    ///
+    /// 引数は `zoom_around_point` と同じ. 縮小は制限しない
+    ///
+    /// ## Returns
+    /// 表示範囲が変わったかどうか
+    fn zoom_within_precision(&mut self, level: i32, mouse_x_ratio: f64, mouse_y_ratio: f64) -> bool {
+        let zoomed = |level| {
+            let mut canvas = self.clone();
+            canvas.zoom_around_point(level, mouse_x_ratio, mouse_y_ratio);
+            canvas
+        };
+        let result = if level > 0 {
+            (1..=level).map(zoomed)
+                .take_while(|canvas| Level::is_available(canvas.pixel_width(), canvas.magnitude()))
+                .last()
+        } else {
+            (level < 0).then(|| zoomed(level))
+        };
+
+        let Some(canvas) = result else { return false };
+        *self = canvas;
+        true
+    }
+
+    /// 計算に現れる値の大きさ
+    fn magnitude(&self) -> f64 {
+        // 中心が 0 に近くても、反復の途中の値は 1 程度の大きさになるので、1 を下限とする
+        self.center.re.to_f64().abs().max(self.center.im.to_f64().abs()).max(1.0)
+    }
+
     fn center(&self) -> &num_complex::Complex<T> {
         &self.center
     }
@@ -255,10 +286,7 @@ impl<T: Precision> FractalInner<T> {
 
     /// 表示範囲の計算に必要な精度
     fn required_level(&self) -> Level {
-        let center = self.canvas().center();
-        // 中心が 0 に近くても、反復の途中の値は 1 程度の大きさになるので、1 を下限とする
-        let magnitude = center.re.to_f64().abs().max(center.im.to_f64().abs()).max(1.0);
-        Level::required(self.canvas().pixel_width(), magnitude)
+        Level::required(self.canvas().pixel_width(), self.canvas().magnitude())
     }
 
     /// 計算精度を変換する
@@ -328,6 +356,17 @@ impl Fractal {
         if level != self.level() {
             *self = self.convert(level);
         }
+    }
+
+    /// # 計算精度が足りる範囲でズームし、計算精度を切り替える
+    ///
+    /// 引数と戻り値は `Canvas::zoom_within_precision` と同じ
+    fn zoom(&mut self, level: i32, mouse_x_ratio: f64, mouse_y_ratio: f64) -> bool {
+        let is_changed = with_fractal!(
+            self, f => f.canvas_mut().zoom_within_precision(level, mouse_x_ratio, mouse_y_ratio)
+        );
+        self.adjust_precision();
+        is_changed
     }
 
     fn convert(&self, level: Level) -> Self {
@@ -508,13 +547,16 @@ pub async fn move_view(dx: f64, dy: f64) {
 }
 
 /// # 縮尺を変更する
+///
+/// 計算精度が足りなくなる深さまでは拡大しない
+///
+/// ## Returns
+/// 表示範囲が変わったかどうか
 #[tauri::command]
-pub async fn zoom_view(level: i32, x: f64, y: f64) {
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let mut fractal = FRACTAL.lock().unwrap();
-        with_fractal!(&mut *fractal, f => f.canvas_mut().zoom_around_point(level, x, y));
-        fractal.adjust_precision();
-    }).await;
+pub async fn zoom_view(level: i32, x: f64, y: f64) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || FRACTAL.lock().unwrap().zoom(level, x, y))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// すべての反復を、型 T で計算する
@@ -821,6 +863,48 @@ mod tests {
         fractal.adjust_precision();
         let Fractal::F64(f) = &fractal else { panic!("f64 is enough for 512 px") };
         assert_eq!((f.formula(), *f.canvas().center()), ("z^4 - 1", Complex::new(0.386, 0.427)));
+    }
+
+    fn canvas_state(fractal: &Fractal) -> (i32, String) {
+        with_fractal!(fractal, f => (f.canvas().zoom_level, get_center_str_inner(f.canvas().center().clone())))
+    }
+
+    /// 最も高い精度でも足りなくなる直前で拡大が止まり、縮小はできること
+    #[test]
+    fn zoom_stops_at_precision_limit() {
+        const MOUSE: (f64, f64) = (0.8, 0.3);
+        for (size, re, im) in [(512, 0.0, 0.0), (512, 1.593, 0.2), (8192, 0.386, 0.427), (512, 100.0, -3.0)] {
+            let mut fractal = fractal_at(0, size, re, im);
+            let steps = (0..2000).take_while(|_| fractal.zoom(1, MOUSE.0, MOUSE.1)).count();
+            let limit = canvas_state(&fractal);
+            assert_eq!(limit.0, steps as i32);
+
+            let Fractal::F106(f) = &fractal else { panic!("stopped before the highest precision") };
+            let (pixel, magnitude) = (f.canvas().pixel_width(), f.canvas().magnitude());
+            assert!(Level::is_available(pixel, magnitude));
+            assert!(!Level::is_available(pixel * 0.9, magnitude), "stopped too early at {steps}");
+
+            // 拡大できないときは、中心座標も動かない
+            assert!(!fractal.zoom(1, MOUSE.0, MOUSE.1));
+            assert!(!fractal.zoom(100, MOUSE.0, MOUSE.1));
+            assert_eq!(canvas_state(&fractal), limit);
+
+            // 縮小した後に限界を超える段階を指定すると、限界まで拡大する
+            assert!(fractal.zoom(-20, 0.5, 0.5));
+            assert_eq!(canvas_state(&fractal).0, limit.0 - 20);
+            assert!(fractal.zoom(100, 0.5, 0.5));
+            assert_eq!(canvas_state(&fractal), limit);
+        }
+    }
+
+    /// 画像サイズの変更などで既に限界を超えている場合も、縮小で戻れること
+    #[test]
+    fn zoom_out_is_possible_beyond_precision_limit() {
+        let mut fractal = fractal_at(900, 512, 0.386, 0.427);
+        assert!(!fractal.zoom(1, 0.5, 0.5));
+        assert!(!fractal.zoom(0, 0.5, 0.5));
+        assert!(fractal.zoom(-1, 0.5, 0.5));
+        assert_eq!(canvas_state(&fractal).0, 899);
     }
 
     /// 深いズームでも、画像の一部だけを描画しても、すべての反復を F106 で計算した結果と一致すること

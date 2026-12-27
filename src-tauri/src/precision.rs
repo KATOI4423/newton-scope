@@ -72,24 +72,36 @@ impl Level {
         }
     }
 
-    /// # 隣り合うピクセルを十分に区別できる、最も低い精度を返す
-    ///
-    /// どの精度でも足りない場合は、最も高い精度を返す
+    /// # 隣り合うピクセルを十分に区別できるかどうかを判定する
     ///
     /// ## Params
     ///  - pixel_width: 隣り合うピクセルの間隔
     ///  - magnitude: 計算に現れる値の大きさ
-    pub fn required(pixel_width: f64, magnitude: f64) -> Self {
+    fn resolves(self, pixel_width: f64, magnitude: f64) -> bool {
         /// 隣り合うピクセルの間隔が、刻み幅の何倍以上必要か
         const MIN_ULPS_PER_PIXEL: f64 = 4.0;
 
+        pixel_width >= MIN_ULPS_PER_PIXEL * self.epsilon() * magnitude
+    }
+
+    /// # 隣り合うピクセルを十分に区別できる、最も低い精度を返す
+    ///
+    /// どの精度でも足りない場合は、最も高い精度を返す. 引数は `resolves` と同じ
+    pub fn required(pixel_width: f64, magnitude: f64) -> Self {
         let mut level = Self::LOWEST;
-        while pixel_width < MIN_ULPS_PER_PIXEL * level.epsilon() * magnitude
+        while !level.resolves(pixel_width, magnitude)
             && let Some(higher) = level.higher()
         {
             level = higher;
         }
         level
+    }
+
+    /// # 隣り合うピクセルを十分に区別できる精度があるかどうかを判定する
+    ///
+    /// 引数は `resolves` と同じ
+    pub fn is_available(pixel_width: f64, magnitude: f64) -> bool {
+        Self::all().any(|level| level.resolves(pixel_width, magnitude))
     }
 
     pub fn from_index(index: usize) -> Option<Self> {
@@ -135,6 +147,15 @@ mod tests {
         // どの精度でも足りない場合
         assert_eq!(Level::required(1e-60, 1.0), Level::F106);
         assert_eq!(Level::required(0.0, 1.0), Level::F106);
+    }
+
+    #[test]
+    fn no_level_is_available_beyond_highest_precision() {
+        assert!(Level::is_available(1e-3, 1.0));
+        assert!(Level::is_available(1e-30, 1.0));
+        assert!(!Level::is_available(1e-30, 1e3));
+        assert!(!Level::is_available(1e-60, 1.0));
+        assert!(!Level::is_available(0.0, 1.0));
     }
 
     /// 保存済みの画像を読み込めるように、番号が変わらないこと

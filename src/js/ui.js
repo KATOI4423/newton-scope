@@ -259,7 +259,9 @@ async function zoomProcess() {
 
     await withSpinner(async () => {
         try {
-            await invoke("zoom_view", { level, x, y });
+            const isChanged = await invoke("zoom_view", { level, x, y });
+            // 計算精度の限界に達して拡大できないときは、描画し直す必要がない
+            if (!isChanged) return;
             await updateInfoStr();
             await updateTile(state.size, state.size);
         } finally {
