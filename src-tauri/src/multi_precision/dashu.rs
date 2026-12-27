@@ -23,7 +23,11 @@ use dashu_float::{
     FBig,
 };
 use dashu_float::round::mode::HalfAway;
-use formulac::core::Real;
+use formulac::core::{
+    ComplexNum,
+    Real,
+};
+use num_complex::Complex;
 use num_traits::{
     FromPrimitive,
     Num,
@@ -35,6 +39,11 @@ use num_traits::{
 use serde::{
     Deserialize,
     Serialize,
+};
+
+use crate::multi_precision::{
+    ComplexMath,
+    RealMath,
 };
 
 /// dashu_float のラッパー構造体
@@ -530,34 +539,20 @@ impl <const N: usize> FromStr for MD<N> {
 
 impl <const N: usize> Real for MD<N> {
     // Basic
-    fn from_f64(v: f64) -> Self {
-        let value = FBig::<HalfAway, 2>::from_f64(v).unwrap();
-        value.into()
-        // Self::ctx().with_precision(value.repr()).value().into()
+    fn from_i32(v: i32) -> Self {
+        Self::from(v)
     }
     fn to_i32(&self) -> i32 {
-        if let Some(v) = self.value.to_i32() {
-            v
-        } else {
-            let max = FBig::<HalfAway>::from_i32(i32::MAX).unwrap();
-            let min = FBig::<HalfAway>::from_i32(i32::MIN).unwrap();
-            if self.value >= max {
-                i32::MAX
-            } else if self.value <= min {
-                i32::MIN
-            } else {
-                self.value.trunc().to_i32().unwrap()
-            }
+        if !self.is_finite() {
+            return 0;
         }
+
+        // 範囲外の場合は None になる
+        self.value.trunc().to_i32()
+            .unwrap_or(if self.value.is_negative() { i32::MIN } else { i32::MAX })
     }
     fn is_i32_compatible(&self) -> bool {
-        self.value.to_i32().is_some()
-    }
-    fn fract(self) -> Self {
-        self.value.fract().into()
-    }
-    fn trunc(self) -> Self {
-        self.value.trunc().into()
+        self.is_finite() && self.value.fract().is_zero() && self.value.to_i32().is_some()
     }
 
     // Constants
@@ -675,6 +670,21 @@ impl <const N: usize> Real for MD<N> {
     }
     fn tau() -> Self {
         Self::pi() * Self::from(2)
+    }
+}
+
+impl <const N: usize> RealMath for MD<N> {
+    // Basic
+    fn from_f64(v: f64) -> Self {
+        let value = FBig::<HalfAway, 2>::from_f64(v).unwrap();
+        value.into()
+        // Self::ctx().with_precision(value.repr()).value().into()
+    }
+    fn fract(self) -> Self {
+        self.value.fract().into()
+    }
+    fn trunc(self) -> Self {
+        self.value.trunc().into()
     }
 
     // Trigonometric functions
@@ -948,6 +958,121 @@ impl<const N: usize> MD<N> {
     pub fn is_finite(&self) -> bool {
         self.value.repr().is_finite()
     }
+}
+
+/// formulac で使用する、MD の複素数型
+///
+/// `Complex<MD<N>>` には `ComplexNum` を直接実装できない（orphan rule）ため、newtype にする。
+#[allow(dead_code, reason = "F106 より高精度な計算に使用する予定で、現在はテストのみで使用")]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ComplexMD<const N: usize>(pub(crate) Complex<MD<N>>);
+
+impl<const N: usize> From<Complex<MD<N>>> for ComplexMD<N> {
+    fn from(value: Complex<MD<N>>) -> Self {
+        Self(value)
+    }
+}
+
+impl<const N: usize> From<MD<N>> for ComplexMD<N> {
+    fn from(value: MD<N>) -> Self {
+        Self(Complex::from(value))
+    }
+}
+
+impl<const N: usize> Neg for ComplexMD<N> {
+    type Output = Self;
+    fn neg(self) -> Self::Output {
+        Self(-self.0)
+    }
+}
+
+impl<const N: usize> Add for ComplexMD<N> {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl<const N: usize> Sub for ComplexMD<N> {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self(self.0 - rhs.0)
+    }
+}
+
+impl<const N: usize> Mul for ComplexMD<N> {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self::Output {
+        Self(self.0 * rhs.0)
+    }
+}
+
+impl<const N: usize> Div for ComplexMD<N> {
+    type Output = Self;
+    fn div(self, rhs: Self) -> Self::Output {
+        Self(self.0 / rhs.0)
+    }
+}
+
+impl<const N: usize> Zero for ComplexMD<N> {
+    fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+    fn zero() -> Self {
+        Self(Complex::zero())
+    }
+}
+
+impl<const N: usize> One for ComplexMD<N> {
+    fn one() -> Self {
+        Self(Complex::one())
+    }
+}
+
+impl<const N: usize> ComplexNum for ComplexMD<N> {
+    type Real = MD<N>;
+
+    // Basic
+    fn re(&self) -> Self::Real { self.0.re.clone() }
+    fn im(&self) -> Self::Real { self.0.im.clone() }
+    fn from_parts(re: Self::Real, im: Self::Real) -> Self { Self(Complex::new(re, im)) }
+
+    // Arithmetic operator
+    fn div(self, rhs: Self) -> Self { self / rhs }
+
+    // Trigonometric functions
+    fn sin(self) -> Self { Self(ComplexMath::sin(self.0)) }
+    fn cos(self) -> Self { Self(ComplexMath::cos(self.0)) }
+    fn sin_cos(self) -> (Self, Self) {
+        let (sin, cos) = ComplexMath::sin_cos(self.0);
+        (Self(sin), Self(cos))
+    }
+    fn tan(self) -> Self { Self(ComplexMath::tan(self.0)) }
+    fn asin(self) -> Self { Self(ComplexMath::asin(self.0)) }
+    fn acos(self) -> Self { Self(ComplexMath::acos(self.0)) }
+    fn atan(self) -> Self { Self(ComplexMath::atan(self.0)) }
+
+    // Hyperbolic functions
+    fn sinh(self) -> Self { Self(ComplexMath::sinh(self.0)) }
+    fn cosh(self) -> Self { Self(ComplexMath::cosh(self.0)) }
+    fn tanh(self) -> Self { Self(ComplexMath::tanh(self.0)) }
+    fn asinh(self) -> Self { Self(ComplexMath::asinh(self.0)) }
+    fn acosh(self) -> Self { Self(ComplexMath::acosh(self.0)) }
+    fn atanh(self) -> Self { Self(ComplexMath::atanh(self.0)) }
+
+    // Exponential and Logarithmic
+    fn exp(self) -> Self { Self(ComplexMath::exp(self.0)) }
+    fn ln(self) -> Self { Self(ComplexMath::ln(self.0)) }
+    fn log10(self) -> Self { Self(ComplexMath::log10(self.0)) }
+
+    // Others
+    fn sqrt(self) -> Self { Self(ComplexMath::sqrt(self.0)) }
+    fn abs(self) -> Self::Real { ComplexMath::abs(self.0).re }
+    fn conj(self) -> Self { Self(ComplexMath::conj(self.0)) }
+
+    // Power
+    fn powc(self, rhs: Self) -> Self { Self(ComplexMath::powc(self.0, rhs.0)) }
+    fn powi(self, n: i32) -> Self { Self(ComplexMath::powi(self.0, n)) }
 }
 
 #[cfg(test)]
@@ -1372,9 +1497,9 @@ mod tests_real {
 
     #[test]
     fn to_i32_normal() {
-        // dashu の to_i32() は 最近切丸め (3.7 -> 4)
-        assert_eq!(MD::<128>::from_f64(3.7).to_i32(), 4);
-        assert_eq!(MD::<128>::from_f64(-3.7).to_i32(), -4);
+        // formulac v0.10.0 の Real::to_i32() は 0方向への切り捨て (3.7 -> 3)
+        assert_eq!(MD::<128>::from_f64(3.7).to_i32(), 3);
+        assert_eq!(MD::<128>::from_f64(-3.7).to_i32(), -3);
         assert_eq!(MD::<128>::from_f64(0.0).to_i32(), 0);
     }
 
@@ -1899,5 +2024,36 @@ mod tests_real {
         let correct_128 = d128.chars().zip(ref_pi.chars()).take_while(|(a,b)| a==b).count();
         assert!(correct_128 > correct_64,
             "MD<128> should be more precise than MD<64>: {correct_64} vs {correct_128}");
+    }
+}
+
+#[cfg(test)]
+mod formulac_tests {
+    use super::*;
+
+    /// formulac::core::Real が要求する整数変換の仕様を満たすこと
+    #[test]
+    fn integer_conversion() {
+        for v in [i32::MIN, -1, 0, 1, i32::MAX] {
+            assert_eq!(MD::<128>::from_i32(v).to_i32(), v);
+            assert!(MD::<128>::from_i32(v).is_i32_compatible());
+        }
+        // 小数部は0方向に切り捨てる
+        for (v, expected) in [(2.5, 2), (-2.5, -2), (0.5, 0), (1e300, i32::MAX), (-1e300, i32::MIN)] {
+            let v = MD::<128>::from_f64(v);
+            assert_eq!(v.to_i32(), expected);
+            assert!(!v.is_i32_compatible());
+        }
+    }
+
+    /// newtype を通して formulac で数式を評価できること
+    #[test]
+    fn eval_formula() {
+        let parts = |re: f64, im: f64| ComplexMD::<128>::from_parts(MD::<128>::from_f64(re), MD::<128>::from_f64(im));
+        let (f, df) = formulac::Builder::<ComplexMD::<128>, 1>::new("z^3 / 2 - 1", ["z"])
+            .compile_with_derivative("z").unwrap();
+        let args = [parts(1.0, 2.0)];
+        assert_eq!(f.eval(&args), parts(-6.5, -1.0));
+        assert_eq!(df.eval(&args), parts(-4.5, 6.0));
     }
 }

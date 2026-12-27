@@ -4,10 +4,7 @@
 //! 参考： shikino, https://slpr.sakura.ne.jp/qp/
 
 use bitflags::bitflags;
-use formulac::core::{
-    ComplexMath,
-    Real,
-};
+use formulac::core::Real;
 use num_complex::Complex;
 use num_traits::{
     One,
@@ -16,7 +13,10 @@ use num_traits::{
 };
 use once_cell::sync::Lazy;
 use crate::multi_precision::{
+    ComplexF106,
+    ComplexMath,
     F106,
+    RealMath,
 };
 
 pub(crate) trait Gamma {
@@ -489,6 +489,18 @@ impl Gamma for Complex<F106> {
 
         let ln2pi2 = F106::new_add(9.189385332046727417e-01, -5.932760173701456037e-17,);
         s * ((q - F106::from_f64(0.5)) * q.ln() - q + ln2pi2 + r * q1).exp()
+    }
+}
+
+impl Gamma for ComplexF106 {
+    fn gamma(&self) -> Self {
+        Self(self.0.gamma())
+    }
+    fn gamma_by_taylor_expansion(&self) -> Self {
+        Self(self.0.gamma_by_taylor_expansion())
+    }
+    fn gamma_by_stirling_series(&self) -> Self {
+        Self(self.0.gamma_by_stirling_series())
     }
 }
 
@@ -1069,6 +1081,12 @@ impl Digamma for Complex<F106> {
         }
 
         s
+    }
+}
+
+impl Digamma for ComplexF106 {
+    fn digamma(&self) -> Self {
+        Self(self.0.digamma())
     }
 }
 

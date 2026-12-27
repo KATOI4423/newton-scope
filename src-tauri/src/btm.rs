@@ -1,25 +1,20 @@
 use bitvec::prelude::*;
-use formulac::core::{
-    ComplexMath,
-    Real,
-};
+use formulac::core::ComplexNum;
 use formulac::{
     CompiledFormula,
     Scratch,
 };
-use num_complex::Complex;
+use num_traits::Zero;
 use rayon::prelude::*;
 use std::ops::{
-    Add, AddAssign,
-    SubAssign,
-    MulAssign,
-    DivAssign,
-    RemAssign,
+    Add,
+    Div,
 };
 use std::collections::VecDeque;
 use crate::calculate::{
     ARITY,
 };
+use crate::multi_precision::RealMath;
 
 const UNCALCULATED: u16 = u16::MAX;
 
@@ -65,27 +60,25 @@ impl Add for Coordinates {
     }
 }
 
-pub struct CalcInfo<T>
+pub struct CalcInfo<C>
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     pub start:  Coordinates,
     pub width:  u32,
     pub height: u32,
     pub max_itr:u16,
-    pub size:   T,
-    pub center: Complex<T>,
-    pub range:  T,
-    pub func:   CompiledFormula<T, ARITY>,
-    pub deriv:  CompiledFormula<T, ARITY>,
-    pub coeff:  Complex<T>
+    pub size:   C::Real,
+    pub center: C,
+    pub range:  C::Real,
+    pub func:   CompiledFormula<C, ARITY>,
+    pub deriv:  CompiledFormula<C, ARITY>,
+    pub coeff:  C
 }
 
-impl<T> CalcInfo<T>
+impl<C> CalcInfo<C>
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     /// ## Params
     ///  - x, y: top-left coordinates of rectangle
@@ -96,9 +89,9 @@ where
     ///  - range: the range value of whole complex plane axis (Δx = Δy)
     pub fn new(
         x: u32, y: u32, w: u32, h: u32,
-        max_itr: u16, size: T, center: Complex<T>, range: T,
-        func: CompiledFormula<T, ARITY>, deriv: CompiledFormula<T, ARITY>,
-        coeff: Complex<T>,
+        max_itr: u16, size: C::Real, center: C, range: C::Real,
+        func: CompiledFormula<C, ARITY>, deriv: CompiledFormula<C, ARITY>,
+        coeff: C,
     ) -> Self {
         Self {
             start: Coordinates{ x: x as i64, y: y as i64 },
@@ -109,61 +102,61 @@ where
     }
 
     #[inline]
-    fn get_complex(&self, x: i64, y: i64) -> Complex<T> {
+    fn get_complex(&self, x: i64, y: i64) -> C {
         let size = self.size.clone();
         let range = self.range.clone();
         let center = self.center.clone();
-        let half = T::from_f64(0.5);
-        let x = T::from_f64((self.start.x + x) as f64);
-        let y = T::from_f64((self.start.y + y) as f64);
+        let half = C::Real::from_f64(0.5);
+        let x = C::Real::from_f64((self.start.x + x) as f64);
+        let y = C::Real::from_f64((self.start.y + y) as f64);
 
-        Complex::new(
-            (x / size.clone() - half.clone()) * range.clone() + center.re,
-            (y / size - half) * range + center.im
+        C::from_parts(
+            (x / size.clone() - half.clone()) * range.clone() + center.re(),
+            (y / size - half) * range + center.im()
         )
     }
 }
 
 #[inline]
-fn newton_method<T>(
-    z: Complex<T>, a: Complex<T>,
-    func: &CompiledFormula<T, ARITY>, fs: &mut Scratch<T>,
-    deriv: &CompiledFormula<T, ARITY>, ds: &mut Scratch<T>,
-) -> Complex<T>
+fn newton_method<C>(
+    z: C, a: C,
+    func: &CompiledFormula<C, ARITY>, fs: &mut Scratch<C>,
+    deriv: &CompiledFormula<C, ARITY>, ds: &mut Scratch<C>,
+) -> C
 where
-    T: Real + Send + Sync + 'static
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let args = [z.clone()];
     z - func.eval_with_scratch(&args, fs) / deriv.eval_with_scratch(&args, ds) * a
 }
 
 #[inline]
-fn is_same<T>(lhs: &Complex<T>, rhs: &Complex<T>, relative_error: T) -> bool
+fn is_same<C>(lhs: &C, rhs: &C, relative_error: C::Real) -> bool
 where
-    T: Real + Send + Sync + 'static
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
-    let delta = lhs - rhs;
+    let delta = lhs.clone() - rhs.clone();
 
-    if !(lhs.re.is_zero() && lhs.im.is_zero()) {
-        (delta / lhs).abs().re < relative_error
-    } else if !(rhs.re.is_zero() && rhs.im.is_zero()) {
-        (delta / rhs).abs().re < relative_error
+    if !(lhs.re().is_zero() && lhs.im().is_zero()) {
+        (delta / lhs.clone()).abs() < relative_error
+    } else if !(rhs.re().is_zero() && rhs.im().is_zero()) {
+        (delta / rhs.clone()).abs() < relative_error
     } else {
         true
     }
 }
 
-fn calc_escape_time<T>(
-    z: Complex<T>, a: &Complex<T>,
-    func: &CompiledFormula<T, ARITY>, fs: &mut Scratch<T>,
-    deriv: &CompiledFormula<T, ARITY>, ds: &mut Scratch<T>,
+fn calc_escape_time<C>(
+    z: C, a: &C,
+    func: &CompiledFormula<C, ARITY>, fs: &mut Scratch<C>,
+    deriv: &CompiledFormula<C, ARITY>, ds: &mut Scratch<C>,
     max_itr: u16,
 ) -> u16
 where
-    T: Real + Send + Sync + 'static
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let mut z1 = z;
-    let epsilon: T = T::from_f64(10e-5);
+    let epsilon: C::Real = C::Real::from_f64(10e-5);
 
     for n in 0..max_itr {
         let z2 = newton_method(z1.clone(), a.clone(), func, fs, deriv, ds);
@@ -196,16 +189,15 @@ fn update_boundary(
     }
 }
 
-fn calc_edge<T>(
+fn calc_edge<C>(
     buffer: &mut [u16],
     is_pushed: &mut PushedFlags,
     boundaries: &mut VecDeque<Coordinates>,
-    info: &CalcInfo<T>,
-    fs: &mut Scratch<T>, ds: &mut Scratch<T>,
+    info: &CalcInfo<C>,
+    fs: &mut Scratch<C>, ds: &mut Scratch<C>,
 )
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let w: i64 = info.width as i64;
     let h = info.height as i64;
@@ -240,16 +232,15 @@ where
     }
 }
 
-fn track_boundary<T>(
+fn track_boundary<C>(
     buffer: &mut [u16],
     is_pushed: &mut PushedFlags,
     boundaries: &mut VecDeque<Coordinates>,
-    info: &CalcInfo<T>,
-    fs: &mut Scratch<T>, ds: &mut Scratch<T>,
+    info: &CalcInfo<C>,
+    fs: &mut Scratch<C>, ds: &mut Scratch<C>,
 )
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let w = info.width as i64;
     let h = info.height as i64;
@@ -294,10 +285,9 @@ fn fill_in_the_rest(buffer: &mut [u16], width: u32, height: u32)
     }
 }
 
-fn create_split_infos<T>(info: &CalcInfo<T>, task_num: usize, is_horizontal_split: bool) -> Vec<CalcInfo<T>>
+fn create_split_infos<C>(info: &CalcInfo<C>, task_num: usize, is_horizontal_split: bool) -> Vec<CalcInfo<C>>
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let x = info.start.x as u32;
     let y = info.start.y as u32;
@@ -336,10 +326,9 @@ where
     infos
 }
 
-fn calc_rect_parallel<T>(info: &CalcInfo<T>) -> Vec<u16>
+fn calc_rect_parallel<C>(info: &CalcInfo<C>) -> Vec<u16>
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let w = info.width as usize;
     let h = info.height as usize;
@@ -358,10 +347,9 @@ where
     buffer
 }
 
-pub fn calc_rect<T>(info: CalcInfo<T>) -> Vec<u16>
+pub fn calc_rect<C>(info: CalcInfo<C>) -> Vec<u16>
 where
-    T: Real + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
+    C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     const TASKS_RATE: usize = 8; // フラクタルは場所によって計算コストが大幅に異なるので、タスクを細かく分割するように補正をかける
     let n = (rayon::current_num_threads() * TASKS_RATE).max(1);

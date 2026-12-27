@@ -1,7 +1,7 @@
 use formulac::{
     Builder,
     CompiledFormula,
-    core::Real,
+    core::ComplexNum,
     err::ParseError,
     UserFn,
 };
@@ -15,6 +15,7 @@ use serde::{
 use serde::de::DeserializeOwned;
 use std::ops::{
     AddAssign,
+    Div,
     SubAssign,
     MulAssign,
     DivAssign,
@@ -27,7 +28,9 @@ use std::sync::{
 
 use crate::btm;
 use crate::multi_precision::{
+    ComplexF106,
     F106,
+    RealMath,
 };
 use crate::special_function::{
     gamma::{
@@ -49,29 +52,27 @@ pub(crate) const ARITY: usize = 1;
 
 /// formulacの変数を保持する構造体
 #[derive(Clone)]
-struct FormulacInner<T: Real>
+struct FormulacInner<C: ComplexNum>
 where
 {
-    f: CompiledFormula<T, ARITY>,
-    df: CompiledFormula<T, ARITY>,
+    f: CompiledFormula<C, ARITY>,
+    df: CompiledFormula<C, ARITY>,
 }
 
-impl<T> std::fmt::Debug for FormulacInner<T>
+impl<C> std::fmt::Debug for FormulacInner<C>
 where
-    T: Real,
+    C: ComplexNum,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FormulacInner")
-            .field("Generics", &std::any::type_name::<T>())
+            .field("Generics", &std::any::type_name::<C>())
             .finish_non_exhaustive()
     }
 }
 
-impl<T> FormulacInner<T>
+impl<C> FormulacInner<C>
 where
-    T: Real + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-    Complex<T>: Gamma + Digamma,
+    C: ComplexNum + Gamma + Digamma + Send + Sync + 'static,
 {
     fn new() -> Self {
         let (f, df) = Self::initialize(default::FORMULA).unwrap();
@@ -81,14 +82,12 @@ where
         }
     }
 
-    fn initialize(formula: &str) -> Result<(CompiledFormula<T, ARITY>, CompiledFormula<T, ARITY>), ParseError>
-    where
-        Complex<T>: Gamma + Digamma,
+    fn initialize(formula: &str) -> Result<(CompiledFormula<C, ARITY>, CompiledFormula<C, ARITY>), ParseError>
     {
-        let gamma = UserFn::new("gamma", |[z]: [Complex<T>; ARITY]| z.gamma())
-            .with_derivative([UserFn::new("gamma'", |[z]| { z.gamma() * z.digamma()})])
+        let gamma = UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
+            .with_derivative([UserFn::new("gamma'", |[z]: [C; ARITY]| { z.gamma() * z.digamma()})])
             .expect("The count of derivatives are different from ARITY");
-        let (f, df) = Builder::<T, ARITY>::new(formula, ["z"])
+        let (f, df) = Builder::<C, ARITY>::new(formula, ["z"])
             .with_user_functions([
                 gamma
             ])
@@ -98,8 +97,6 @@ where
     }
 
     fn set_formula(&mut self, formula: &str) -> Result<(), ParseError>
-    where
-        Complex<T>: Gamma + Digamma,
     {
         let (f, df) = Self::initialize(formula)?;
         self.f = f;
@@ -107,20 +104,18 @@ where
         Ok(())
     }
 
-    fn func(&self) -> &CompiledFormula<T, ARITY> {
+    fn func(&self) -> &CompiledFormula<C, ARITY> {
         &self.f
     }
 
-    fn deriv(&self) -> &CompiledFormula<T, ARITY> {
+    fn deriv(&self) -> &CompiledFormula<C, ARITY> {
         &self.df
     }
 }
 
-impl<T: Real> Default for FormulacInner<T>
+impl<C: ComplexNum> Default for FormulacInner<C>
 where
-    T: Real + FromStr + Send + Sync + 'static
-        + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-    Complex<T>: Gamma + Digamma,
+    C: ComplexNum + Gamma + Digamma + Send + Sync + 'static,
 {
     fn default() -> Self {
         let mut default = Self::new();
@@ -132,8 +127,8 @@ where
 /// FormulacInnerのジェネリクス切り替え用enum
 #[derive(Debug, Clone)]
 enum Formulac {
-    F64(FormulacInner<f64>),
-    F106(FormulacInner<F106>),
+    F64(FormulacInner<Complex<f64>>),
+    F106(FormulacInner<ComplexF106>),
 }
 
 impl Default for Formulac {
@@ -144,16 +139,16 @@ impl Default for Formulac {
 
 /// 複素数平面の情報を保持する構造体
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Canvas<T: Real>
+struct Canvas<T: RealMath>
 {
     center: num_complex::Complex<T>,
     zoom_level:  i32,
     size: u16,
 }
 
-impl<T: Real> Canvas<T>
+impl<T: RealMath> Canvas<T>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     fn set_center(&mut self, re: T, im: T) {
@@ -216,7 +211,7 @@ where
     }
 }
 
-impl<T: Real> Default for Canvas<T>
+impl<T: RealMath> Default for Canvas<T>
 {
     fn default() -> Self {
         Self {
@@ -232,7 +227,7 @@ impl<T: Real> Default for Canvas<T>
 #[derive(Clone, Serialize, Deserialize)]
 struct FractalInner<T>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     #[serde(skip)] // 数式文字列の情報のみで良いため、Formulacはserializeしない
@@ -244,7 +239,7 @@ where
 
 impl<T> std::fmt::Debug for FractalInner<T>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -258,7 +253,7 @@ where
 
 impl<T> FractalInner<T>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     fn formulac(&self) -> &Formulac {
@@ -301,7 +296,7 @@ where
 
 impl<T> Default for FractalInner<T>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     fn default() -> Self {
@@ -428,7 +423,7 @@ pub fn get_available_syntax() -> Syntax {
 
     let operators = from(formulac::operators::OperatorKind::symbols().to_vec());
 
-    let mut constants = from(formulac::constants::Constants::<f64>::symbols().to_vec());
+    let mut constants = from(formulac::constants::BUILTIN_CONSTANT_NAMES.to_vec());
     constants.push(formulac::lexer::IMAGINARY_UNIT.to_string());
 
     let mut functions = from(formulac::functions::FunctionKind::symbols().to_vec());
@@ -444,7 +439,7 @@ pub fn get_available_syntax() -> Syntax {
 /// 指数表記の際に、小数点がない場合は ".0" を追加する
 fn format_with_decimal<T>(x: T) -> String
 where
-    T: Real + std::fmt::LowerExp,
+    T: RealMath + std::fmt::LowerExp,
 {
     let s = format!("{:e}", x);
     if s.contains('.') {
@@ -458,7 +453,7 @@ where
 #[inline]
 fn get_center_str_inner<T>(center: Complex<T>) -> String
 where
-    T: Real + std::fmt::LowerExp,
+    T: RealMath + std::fmt::LowerExp,
 {
     format!("({re}, {im})",
         re = format_with_decimal(center.re),
@@ -548,7 +543,7 @@ pub fn set_size(size: u16) {
 // Tの差を吸収するために別関数にする
 fn move_view_inner<T>(f: &mut FractalInner<T>, dx: f64, dy: f64)
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
 {
     let width = f.canvas().width();
@@ -607,21 +602,22 @@ pub async fn zoom_view(level: i32, x: f64, y: f64) {
     }).await;
 }
 
-fn render_tile_inner<T>(fr: &FractalInner<T>, fo: &FormulacInner<T>, x: u32, y: u32, w: u32, h: u32) -> Vec<u16>
+fn render_tile_inner<T, C>(fr: &FractalInner<T>, fo: &FormulacInner<C>, x: u32, y: u32, w: u32, h: u32) -> Vec<u16>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign,
-    Complex<T>: Gamma + Digamma,
+    C: ComplexNum<Real = T> + From<Complex<T>> + Div<Output = C>
+        + Gamma + Digamma + Send + Sync + 'static,
 {
     btm::calc_rect(btm::CalcInfo::new(
             x, y, w, h,
             fr.max_iter(),
             T::from_f64(fr.canvas().size() as f64),
-            fr.canvas().center().clone(),
+            C::from(fr.canvas().center().clone()),
             fr.canvas().width(),
             fo.func().clone(),
             fo.deriv().clone(),
-            Complex::from(T::one()),
+            C::one(),
     ))
 }
 
@@ -677,7 +673,7 @@ fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
 
 fn save_png_get_data<T>(f: &FractalInner<T>) -> Result<(String, u32, u16), String>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign
         + Serialize,
 {
@@ -747,7 +743,7 @@ pub struct ImportResult {
 
 fn import_from_png_build_fractal_inner<T>(metadata_text: &TEXtChunk) -> Result<FractalInner<T>, String>
 where
-    T: Real + FromStr + Send + Sync + 'static
+    T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign
         + DeserializeOwned,
 {
@@ -806,4 +802,48 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         center_str: get_center_str(),
         scale_str: get_scale_str(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F64 と F106 で、数式とその導関数の値が f64 の精度で一致すること
+    #[test]
+    fn f64_and_f106_formulas_agree() {
+        const EPSILON: f64 = 1e-10;
+        let formulas = [
+            "z^3 - 1", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "PI * z + E",
+            "sin(z)", "cos(z)", "tan(z)", "asin(z)", "acos(z)", "atan(z)",
+            "sinh(z)", "cosh(z)", "tanh(z)", "asinh(z)", "acosh(z)", "atanh(z)",
+            "exp(z)", "ln(z)", "log10(z)", "sqrt(z)", "sin(z) * cos(z)",
+        ];
+
+        for formula in formulas {
+            let mut lo = FormulacInner::<Complex<f64>>::new();
+            let mut hi = FormulacInner::<ComplexF106>::new();
+            lo.set_formula(formula).unwrap();
+            hi.set_formula(formula).unwrap();
+
+            for (re, im) in [(0.7, 0.3), (1.8, -0.6), (-0.4, 1.2)] {
+                let z = [Complex::new(re, im)];
+                let w = [ComplexF106::from_parts(F106::from_f64(re), F106::from_f64(im))];
+                for (a, b) in [
+                    (lo.func().eval(&z), hi.func().eval(&w)),
+                    (lo.deriv().eval(&z), hi.deriv().eval(&w)),
+                ] {
+                    let b = Complex::new(b.re().to_f64(), b.im().to_f64());
+                    assert!((a - b).norm() <= EPSILON * a.norm().max(1.0), "{formula} at {z:?}: {a} != {b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn available_constants_include_builtins_and_imaginary_unit() {
+        let constants = get_available_syntax().constants;
+        for name in ["PI", "E", "i"] {
+            assert!(constants.iter().any(|c| c == name), "{name}");
+        }
+    }
 }

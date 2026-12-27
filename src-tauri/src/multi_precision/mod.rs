@@ -2,8 +2,448 @@
 //!
 //! 多倍長浮動小数点をformulacで使用可能にするためのラッパー関数群
 
+use formulac::core::Real;
+use num_complex::Complex;
+use num_traits::{
+    Num,
+    Zero,
+};
+
 pub(crate) mod dashu;
 pub(crate) mod twofloat;
 
 pub(crate) type MD<const N: usize> = dashu::MD<N>;
 pub(crate) type F106 = twofloat::F106;
+pub(crate) use twofloat::ComplexF106;
+
+/// 実数の初等関数
+///
+/// formulac v0.10.0 で `formulac::core::Real` から削除された演算を定義する。
+#[allow(dead_code, reason = "実数の初等関数一式を定義しており、数式側で未使用の関数もある")]
+pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
+    + Clone
+    + std::fmt::Debug
+{
+    // Basic
+    /// Creates a value from an [`f64`].
+    fn from_f64(v: f64) -> Self;
+
+    /// Returns the fractional part of the value.
+    fn fract(self) -> Self;
+
+    /// Returns the value with its fractional part removed.
+    fn trunc(self) -> Self;
+
+    // Trigonometric functions
+    /// Returns the sine of the value.
+    fn sin(self) -> Self;
+
+    /// Returns the cosine of the value.
+    fn cos(self) -> Self;
+
+    /// Returns the tangent of the value.
+    fn tan(self) -> Self;
+
+    /// Returns the inverse sine of the value.
+    fn asin(self) -> Self;
+
+    /// Returns the inverse cosine of the value.
+    fn acos(self) -> Self;
+
+    /// Returns the inverse tangent of the value.
+    fn atan(self) -> Self;
+
+    /// Returns the four-quadrant inverse tangent of `self / other`.
+    fn atan2(self, other: Self) -> Self;
+
+    /// Returns the sine and cosine of the value as `(sin, cos)`.
+    fn sin_cos(self) -> (Self, Self);
+
+    // Hyperbolic functions
+    /// Returns the hyperbolic sine of the value.
+    fn sinh(self) -> Self;
+
+    /// Returns the hyperbolic cosine of the value.
+    fn cosh(self) -> Self;
+
+    /// Returns the hyperbolic tangent of the value.
+    fn tanh(self) -> Self;
+
+    /// Returns the inverse hyperbolic sine of the value.
+    fn asinh(self) -> Self;
+
+    /// Returns the inverse hyperbolic cosine of the value.
+    fn acosh(self) -> Self;
+
+    /// Returns the inverse hyperbolic tangent of the value.
+    fn atanh(self) -> Self;
+
+    // Exponential and Logarithmic
+    /// Returns the exponential function of the value.
+    fn exp(self) -> Self;
+
+    /// Returns the natural logarithm of the value.
+    fn ln(self) -> Self;
+
+    /// Returns the base-10 logarithm of the value.
+    fn log10(self) -> Self;
+
+    // Others
+    /// Returns the square root of the value.
+    fn sqrt(self) -> Self;
+
+    /// Returns the absolute value of the value.
+    fn abs(self) -> Self;
+
+    /// Returns the Euclidean norm of the pair `(self, other)`.
+    fn hypot(self, other: Self) -> Self;
+
+    // Power
+    /// Raises the value to a real-valued power.
+    fn pow(self, rhs: Self) -> Self;
+
+    /// Raises the value to an integer power.
+    fn powi(self, n: i32) -> Self;
+}
+
+impl RealMath for f64 {
+    fn from_f64(v: f64) -> Self { v }
+    fn fract(self) -> Self { self.fract() }
+    fn trunc(self) -> Self { self.trunc() }
+
+    fn sin(self) -> Self { self.sin() }
+    fn cos(self) -> Self { self.cos() }
+    fn tan(self) -> Self { self.tan() }
+    fn asin(self) -> Self { self.asin() }
+    fn acos(self) -> Self { self.acos() }
+    fn atan(self) -> Self { self.atan() }
+    fn atan2(self, other: Self) -> Self { self.atan2(other) }
+    fn sin_cos(self) -> (Self, Self) { self.sin_cos() }
+
+    fn sinh(self) -> Self { self.sinh() }
+    fn cosh(self) -> Self { self.cosh() }
+    fn tanh(self) -> Self { self.tanh() }
+    fn asinh(self) -> Self { self.asinh() }
+    fn acosh(self) -> Self { self.acosh() }
+    fn atanh(self) -> Self { self.atanh() }
+
+    fn exp(self) -> Self { self.exp() }
+    fn ln(self) -> Self { self.ln() }
+    fn log10(self) -> Self { self.log10() }
+
+    fn sqrt(self) -> Self { self.sqrt() }
+    fn abs(self) -> Self { self.abs() }
+    fn hypot(self, other: Self) -> Self { self.hypot(other) }
+
+    fn pow(self, rhs: Self) -> Self { self.powf(rhs) }
+    fn powi(self, n: i32) -> Self { self.powi(n) }
+}
+
+/// 複素数の初等関数
+///
+/// formulac v0.10.0 で廃止された `formulac::core::ComplexMath` を移植したもの。
+/// `Complex<T>` には外部クレートの `ComplexNum` を実装できない（orphan rule）ため、
+/// 各型の newtype に対する `ComplexNum` の実装から、このトレイトの関数を呼び出す。
+pub(crate) trait ComplexMath {
+    // Trigonometric functions
+    /// Returns the complex sine.
+    fn sin(self) -> Self;
+    /// Returns the complex cosine.
+    fn cos(self) -> Self;
+    /// Returns the sine and cosine of the value as `(sin, cos)`.
+    fn sin_cos(self) -> (Self, Self) where Self: Sized + Clone {
+        (self.clone().sin(), self.cos())
+    }
+    /// Returns the complex tangent.
+    fn tan(self) -> Self;
+    /// Returns the complex inverse sine.
+    fn asin(self) -> Self;
+    /// Returns the complex inverse cosine.
+    fn acos(self) -> Self;
+    /// Returns the complex inverse tangent.
+    fn atan(self) -> Self;
+
+    // Hyperbolic functions
+    /// Returns the complex hyperbolic sine.
+    fn sinh(self) -> Self;
+
+    /// Returns the hyperbolic cosine of the value.
+    fn cosh(self) -> Self;
+
+    /// Returns the hyperbolic tangent of the value.
+    fn tanh(self) -> Self;
+
+    /// Returns the inverse hyperbolic sine of the value.
+    fn asinh(self) -> Self;
+
+    /// Returns the inverse hyperbolic cosine of the value.
+    fn acosh(self) -> Self;
+
+    /// Returns the inverse hyperbolic tangent of the value.
+    fn atanh(self) -> Self;
+
+    // Exponential and Logarithmic
+    /// Returns the exponential function of the value.
+    fn exp(self) -> Self;
+
+    /// Returns the natural logarithm of the value.
+    fn ln(self) -> Self;
+
+    /// Returns the base-10 logarithm of the value.
+    fn log10(self) -> Self;
+
+    // Others
+    /// Returns the square root of the value.
+    fn sqrt(self) -> Self;
+    /// Returns the magnitude as a real complex value.
+    fn abs(self) -> Self;
+    /// Returns the complex conjugate.
+    fn conj(self) -> Self;
+
+    // Power
+    /// Raises the complex value to a complex power.
+    fn powc(self, rhs: Self) -> Self;
+    /// Raises the complex value to an integer power.
+    fn powi(self, n: i32) -> Self;
+}
+
+/// Raises `base` to a positive integer power by squaring, without redundant clones.
+fn powu<T: RealMath>(mut base: Complex<T>, mut exp: u32) -> Complex<T> {
+    debug_assert!(exp > 0);
+    // Skip the low zero bits so that `result` never starts from 1.
+    while exp & 1 == 0 {
+        base = base.clone() * base;
+        exp >>= 1;
+    }
+    if exp == 1 {
+        return base;
+    }
+    let mut result = base.clone();
+    exp >>= 1;
+    loop {
+        base = base.clone() * base;
+        if exp & 1 == 1 {
+            if exp == 1 {
+                return result * base; // Last multiplication: no clone needed.
+            }
+            result = result * base.clone();
+        }
+        exp >>= 1;
+    }
+}
+
+
+impl<T: RealMath> ComplexMath for Complex<T> {
+    fn sin(self) -> Self
+    {
+        // sin(a + bi) = sin(a) cosh(b) + i cos(a) sinh(b)
+        let (a, b) = (self.re, self.im);
+        let (sin_a, cos_a) = a.sin_cos();
+        Self {
+            re: sin_a * b.clone().cosh(),
+            im: cos_a * b.sinh(),
+        }
+    }
+
+    fn cos(self) -> Self
+    {
+        // cos(a + bi) = cos(a) cosh(b) - i sin(a) sinh(b)
+        let (a, b) = (self.re, self.im);
+        let (sin_a, cos_a) = a.sin_cos();
+        Self {
+            re: cos_a * b.clone().cosh(),
+            im: -(sin_a * b.sinh()),
+        }
+    }
+
+    fn tan(self) -> Self {
+        // tan(a + bi) = (sin(2a) + i sinh(2b)) / (cos(2b) + cosh(2b))
+        let (a2, b2) = (self.re * T::from_f64(2.0), self.im * T::from_f64(2.0));
+        let (sin_2a, cos_2a) = a2.sin_cos();
+        let (sinh_2b, cosh_2b) = (b2.clone().sinh(), b2.cosh());
+
+        Complex::new(sin_2a, sinh_2b) / (cos_2a + cosh_2b)
+    }
+
+    fn asin(self) -> Self {
+        // asin(z) = -i ln(iz + sqrt(1 - z^2))
+        let z = self;
+        let z2 = z.clone() * z.clone(); // z^2
+        let iz = Complex::new(-z.im, z.re);
+        let i = Complex::new(T::zero(), T::one());
+        let one = Complex::new(T::one(), T::zero());
+
+        -i * (iz + (one - z2).sqrt()).ln()
+    }
+
+    fn acos(self) -> Self {
+        // acos(z) = -i ln(z + i sqrt(1 - z^2))
+        let z = self;
+        let z2 = z.clone() * z.clone(); // z^2
+        let i = Complex::new(T::zero(), T::one());
+        let one = Complex::new(T::one(), T::zero());
+
+        -(i.clone()) * (z + i * (one - z2).sqrt()).ln()
+    }
+
+    fn atan(self) -> Self {
+        // atan(z) = (i/2) ln((1 - iz)/(1 + iz))
+        let i = Complex::new(T::zero(), T::one());
+        let one = Complex::new(T::one(), T::zero());
+
+        let iz = i * self;
+
+        let num = one.clone() - iz.clone();
+        let den = one + iz;
+
+        let half_i = Complex::new(T::zero(), T::one() * T::from_f64(0.5));
+
+        half_i * (num / den).ln()
+    }
+
+    fn sinh(self) -> Self {
+        // sinh(z) = (exp(z) - exp(-z)) / 2 = sinh(x) cos(y) + i cosh(x) sin(y)
+        let (x, y) = (self.re, self.im);
+        let (sin_y, cos_y) = y.sin_cos();
+        Self {
+            re: x.clone().sinh() * cos_y,
+            im: x.cosh() * sin_y,
+        }
+    }
+
+    fn cosh(self) -> Self {
+        // cosh(z) = (exp(z) + exp(-z)) / 2 = cosh(x) cos(y) + i sinh(x) sin(y)
+        let (x, y) = (self.re, self.im);
+        let (sin_y, cos_y) = y.sin_cos();
+        Self {
+            re: x.clone().cosh() * cos_y,
+            im: x.sinh() * sin_y,
+        }
+    }
+
+    fn tanh(self) -> Self {
+        // tanh(z) = (exp(2z) - 1) / (exp(2z) + 1)
+        let e2 = (self.clone() + self).exp();
+        let one = T::one();
+        (e2.clone() - one.clone()) / (e2 + one)
+      }
+
+    fn asinh(self) -> Self {
+        // asinh(z) = ln(z + sqrt(z^2 + 1))
+        let one = Complex::new(T::one(), T::zero());
+        (self.clone() + (self.clone() * self + one).sqrt()).ln()
+    }
+
+    fn acosh(self) -> Self {
+        // acosh(z) = ln(z + sqrt(z-1) * sqrt(z+1))
+        let one = Complex::new(T::one(), T::zero());
+        (self.clone() + (self.clone() - one.clone()).sqrt() * (self + one).sqrt()).ln()
+    }
+
+    fn atanh(self) -> Self {
+        // atanh(z) = (1/2) ln((1+z)/(1-z))
+        let one = Complex::new(T::one(), T::zero());
+
+        ((one.clone() + self.clone()) / (one - self)).ln() * T::from_f64(0.5)
+    }
+
+    fn sin_cos(self) -> (Self, Self) {
+        // Compute all shared real and hyperbolic terms only once.
+        // sin(a + bi) = sin(a) cosh(b) + i cos(a) sinh(b)
+        // cos(a + bi) = cos(a) cosh(b) - i sin(a) sinh(b)
+        let (a, b) = (self.re, self.im);
+        let (sin_a, cos_a) = a.sin_cos();
+        let (sinh_b, cosh_b) = (b.clone().sinh(), b.cosh());
+
+        let sin = Self {
+            re: sin_a.clone() * cosh_b.clone(),
+            im: cos_a.clone() * sinh_b.clone(),
+        };
+        let cos = Self {
+            re: cos_a * cosh_b,
+            im: -sin_a * sinh_b,
+        };
+
+        (sin, cos)
+    }
+
+    fn exp(self) -> Self
+    {
+        // exp(a + bi) = exp(a) * (cos(b) + i sin(b))
+        let re = self.re;
+        let im = self.im;
+
+        let exp = re.exp();
+
+        Self {
+            re: exp.clone() * im.clone().cos(),
+            im: exp * im.sin(),
+        }
+    }
+
+    fn ln(self) -> Self
+    {
+        // ln(z) = ln|z| + i arg(z)
+        let r = self.re.clone().hypot(self.im.clone());
+        let theta = self.im.atan2(self.re);
+
+        Self {
+            re: r.ln(),
+            im: theta,
+        }
+    }
+
+    fn log10(self) -> Self
+    {
+        // log10(z) = ln(z) * log10(e)
+        self.ln() * T::log10_e()
+    }
+
+    fn sqrt(self) -> Self {
+        if self.im.is_zero() {
+            if self.re > T::zero() {
+                return Complex::new(self.re.sqrt(), T::zero());
+            } else if self.re < T::zero() {
+                return Complex::new(T::zero(), self.re.abs().sqrt());
+            } else {
+                return Complex::zero();
+            }
+        }
+
+        //  ________   _____________               _____________
+        // √ a + bi = √ (r + a) / 2   + i sign(b) √ (r - a) / 2
+        let r = self.re.clone().hypot(self.im.clone());
+        let half = T::from_f64(0.5);
+
+        let (re, im) = if self.re > T::zero() {
+            let u = ((r + self.re) * half.clone()).sqrt();
+            (u.clone(), self.im * half / u)
+        } else {
+            let v = ((r - self.re) * half.clone()).sqrt();
+            let v = if self.im >= T::zero() { v } else { -v };
+            (self.im * half / v.clone(), v)
+        };
+
+        Complex::new(re, im)
+    }
+
+    fn abs(self) -> Self { Complex::new(self.re.hypot(self.im), T::zero()) }
+
+    fn conj(self) -> Self { Complex::new(self.re, -self.im) }
+
+    fn powc(self, rhs: Self) -> Self
+    {
+        // z ^ w = exp(ln(z) * w)
+        (rhs * self.ln()).exp()
+    }
+
+    fn powi(self, n: i32) -> Self {
+        match n {
+            0 => Complex::new(T::one(), T::zero()),
+            1 => self,
+            -1 => self.inv(),
+            _ if n > 0 => powu(self, n as u32),
+            _ => powu(self.inv(), n.unsigned_abs()), // Also correct for i32::MIN.
+        }
+    }
+}

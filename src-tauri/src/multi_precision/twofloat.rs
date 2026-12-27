@@ -9,7 +9,11 @@ use std::ops::{
 };
 use std::str::FromStr;
 
-use formulac::core::Real;
+use formulac::core::{
+    ComplexNum,
+    Real,
+};
+use num_complex::Complex;
 use num_traits::{
     Float,
     FromPrimitive,
@@ -25,7 +29,11 @@ use twofloat::{
     TwoFloatError,
 };
 
-use crate::multi_precision::MD;
+use crate::multi_precision::{
+    ComplexMath,
+    MD,
+    RealMath,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub(crate) struct F106 {
@@ -303,36 +311,23 @@ mod consts {
 
 impl Real for F106 {
     // Basic
-    fn from_f64(v: f64) -> Self {
-        Self { inner: TwoFloat::from_f64(v) }
+    fn from_i32(v: i32) -> Self {
+        Self { inner: TwoFloat::from(v) }
     }
 
     fn to_i32(&self) -> i32 {
+        if !self.is_finite() {
+            return 0;
+        }
+
+        // TwoFloat::to_i32 は小数部を切り捨て、範囲外なら None を返す
         self.inner.to_i32()
-            .unwrap_or({
-                let max: TwoFloat = TwoFloat::from(i32::MAX);
-                let min: TwoFloat = TwoFloat::from(i32::MIN);
-                let trunced = self.inner.trunc();
-                if trunced > max {
-                    i32::MAX
-                } else if trunced < min {
-                    i32::MIN
-                } else {
-                    trunced.to_i32().unwrap()
-                }
-            })
+            .unwrap_or(if self.is_sign_negative() { i32::MIN } else { i32::MAX })
     }
 
     fn is_i32_compatible(&self) -> bool {
-        self.inner.to_i32().is_some()
-    }
-
-    fn fract(self) -> Self {
-        Self::from(self.inner.fract())
-    }
-
-    fn trunc(self) -> Self {
-        Self::from(self.inner.trunc())
+        // TwoFloat::to_i32 は小数部を切り捨てて Some を返すので、整数かどうかも確認する
+        self.is_finite() && self.inner.fract().is_zero() && self.inner.to_i32().is_some()
     }
 
     // Constatns
@@ -355,6 +350,21 @@ impl Real for F106 {
     fn pi()             -> Self { consts::PI }
     fn sqrt_2()         -> Self { consts::SQRT_2 }
     fn tau()            -> Self { consts::TAU }
+}
+
+impl RealMath for F106 {
+    // Basic
+    fn from_f64(v: f64) -> Self {
+        Self { inner: TwoFloat::from_f64(v) }
+    }
+
+    fn fract(self) -> Self {
+        Self::from(self.inner.fract())
+    }
+
+    fn trunc(self) -> Self {
+        Self::from(self.inner.trunc())
+    }
 
     // Trigonometric functions
     fn sin(self) -> Self {
@@ -477,6 +487,120 @@ impl Real for F106 {
     fn powi(self, n: i32) -> Self {
         Self::from(self.inner.powi(n))
     }
+}
+
+/// formulac で使用する、F106 の複素数型
+///
+/// `Complex<F106>` には `ComplexNum` を直接実装できない（orphan rule）ため、newtype にする。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ComplexF106(pub(crate) Complex<F106>);
+
+impl From<Complex<F106>> for ComplexF106 {
+    fn from(value: Complex<F106>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<F106> for ComplexF106 {
+    fn from(value: F106) -> Self {
+        Self(Complex::from(value))
+    }
+}
+
+impl Neg for ComplexF106 {
+    type Output = Self;
+    fn neg(self) -> Self::Output {
+        Self(-self.0)
+    }
+}
+
+impl Add for ComplexF106 {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self::Output {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl Sub for ComplexF106 {
+    type Output = Self;
+    fn sub(self, rhs: Self) -> Self::Output {
+        Self(self.0 - rhs.0)
+    }
+}
+
+impl Mul for ComplexF106 {
+    type Output = Self;
+    fn mul(self, rhs: Self) -> Self::Output {
+        Self(self.0 * rhs.0)
+    }
+}
+
+impl Div for ComplexF106 {
+    type Output = Self;
+    fn div(self, rhs: Self) -> Self::Output {
+        Self(self.0 / rhs.0)
+    }
+}
+
+impl Zero for ComplexF106 {
+    fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+    fn zero() -> Self {
+        Self(Complex::zero())
+    }
+}
+
+impl One for ComplexF106 {
+    fn one() -> Self {
+        Self(Complex::one())
+    }
+}
+
+impl ComplexNum for ComplexF106 {
+    type Real = F106;
+
+    // Basic
+    fn re(&self) -> Self::Real { self.0.re }
+    fn im(&self) -> Self::Real { self.0.im }
+    fn from_parts(re: Self::Real, im: Self::Real) -> Self { Self(Complex::new(re, im)) }
+
+    // Arithmetic operator
+    fn div(self, rhs: Self) -> Self { self / rhs }
+
+    // Trigonometric functions
+    fn sin(self) -> Self { Self(ComplexMath::sin(self.0)) }
+    fn cos(self) -> Self { Self(ComplexMath::cos(self.0)) }
+    fn sin_cos(self) -> (Self, Self) {
+        let (sin, cos) = ComplexMath::sin_cos(self.0);
+        (Self(sin), Self(cos))
+    }
+    fn tan(self) -> Self { Self(ComplexMath::tan(self.0)) }
+    fn asin(self) -> Self { Self(ComplexMath::asin(self.0)) }
+    fn acos(self) -> Self { Self(ComplexMath::acos(self.0)) }
+    fn atan(self) -> Self { Self(ComplexMath::atan(self.0)) }
+
+    // Hyperbolic functions
+    fn sinh(self) -> Self { Self(ComplexMath::sinh(self.0)) }
+    fn cosh(self) -> Self { Self(ComplexMath::cosh(self.0)) }
+    fn tanh(self) -> Self { Self(ComplexMath::tanh(self.0)) }
+    fn asinh(self) -> Self { Self(ComplexMath::asinh(self.0)) }
+    fn acosh(self) -> Self { Self(ComplexMath::acosh(self.0)) }
+    fn atanh(self) -> Self { Self(ComplexMath::atanh(self.0)) }
+
+    // Exponential and Logarithmic
+    fn exp(self) -> Self { Self(ComplexMath::exp(self.0)) }
+    fn ln(self) -> Self { Self(ComplexMath::ln(self.0)) }
+    fn log10(self) -> Self { Self(ComplexMath::log10(self.0)) }
+
+    // Others
+    fn sqrt(self) -> Self { Self(ComplexMath::sqrt(self.0)) }
+    fn abs(self) -> Self::Real { ComplexMath::abs(self.0).re }
+    fn conj(self) -> Self { Self(ComplexMath::conj(self.0)) }
+
+    // Power
+    fn powc(self, rhs: Self) -> Self { Self(ComplexMath::powc(self.0, rhs.0)) }
+    fn powi(self, n: i32) -> Self { Self(ComplexMath::powi(self.0, n)) }
 }
 
 #[cfg(test)]
@@ -612,5 +736,45 @@ use super::*;
 
             report_hyperbolic_accuracy("atanh", x, xf.atanh(), xm.atanh());
         }
+    }
+}
+
+#[cfg(test)]
+mod formulac_tests {
+    use super::*;
+
+    /// formulac::core::Real が要求する整数変換の仕様を満たすこと
+    #[test]
+    fn integer_conversion() {
+        for v in [i32::MIN, -1, 0, 1, i32::MAX] {
+            assert_eq!(F106::from_i32(v).to_i32(), v);
+            assert!(F106::from_i32(v).is_i32_compatible());
+        }
+        // 小数部は0方向に切り捨てる
+        for (v, expected) in [(2.5, 2), (-2.5, -2), (0.5, 0), (1e300, i32::MAX), (-1e300, i32::MIN)] {
+            let v = F106::from_f64(v);
+            assert_eq!(v.to_i32(), expected);
+            assert!(!v.is_i32_compatible());
+        }
+    }
+
+    #[test]
+    fn integer_conversion_of_non_finite() {
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let v = F106::from_f64(v);
+            assert_eq!(v.to_i32(), 0);
+            assert!(!v.is_i32_compatible());
+        }
+    }
+
+    /// newtype を通して formulac で数式を評価できること
+    #[test]
+    fn eval_formula() {
+        let parts = |re: f64, im: f64| ComplexF106::from_parts(F106::from_f64(re), F106::from_f64(im));
+        let (f, df) = formulac::Builder::<ComplexF106, 1>::new("z^3 / 2 - 1", ["z"])
+            .compile_with_derivative("z").unwrap();
+        let args = [parts(1.0, 2.0)];
+        assert_eq!(f.eval(&args), parts(-6.5, -1.0));
+        assert_eq!(df.eval(&args), parts(-4.5, 6.0));
     }
 }
