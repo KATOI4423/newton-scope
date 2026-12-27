@@ -9,6 +9,7 @@ use num_complex::Complex;
 use once_cell::sync::Lazy;
 use png;
 use png::text_metadata::TEXtChunk;
+use rayon::prelude::*;
 use serde::{
     Serialize, Deserialize,
 };
@@ -668,9 +669,22 @@ fn jet(t: f64) -> [u8; 4] {
 }
 
 fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
-    buffer.iter()
-        .flat_map(|&iter| jet(iter as f64 / max_iter as f64))
-        .collect()
+    const CHUNK: usize = 1 << 16; // 1タスクで処理するピクセル数
+
+    // 反復回数は高々 max_iter 通りなので、色を先に計算しておく
+    let colors: Vec<[u8; 4]> = (0..=max_iter)
+        .map(|iter| jet(iter as f64 / max_iter as f64))
+        .collect();
+
+    let mut rgba = vec![0; buffer.len() * 4];
+    rgba.par_chunks_mut(CHUNK * 4)
+        .zip(buffer.par_chunks(CHUNK))
+        .for_each(|(rgba, iters)| {
+            for (pixel, &iter) in rgba.chunks_exact_mut(4).zip(iters) {
+                pixel.copy_from_slice(&colors[usize::from(iter.min(max_iter))]);
+            }
+        });
+    rgba
 }
 
 fn save_png_get_data<T>(f: &FractalInner<T>) -> Result<(String, u32, u16), String>
@@ -867,6 +881,20 @@ mod tests {
             assert_eq!(loaded.formula(), "z^2 - 2");
             assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
+    }
+
+    /// 色の表を引いた結果が、ピクセルごとに計算した色と一致すること
+    #[test]
+    fn color_map_matches_jet() {
+        for max_iter in [1, 64, 4096] {
+            // 複数のチャンクにまたがり、max_iter を超える値も含むデータ
+            let buffer: Vec<u16> = (0..150_000u32).map(|i| (i % (u32::from(max_iter) + 3)) as u16).collect();
+            let expected: Vec<u8> = buffer.iter()
+                .flat_map(|&iter| jet(f64::from(iter) / f64::from(max_iter)))
+                .collect();
+            assert!(apply_color_map(buffer, max_iter) == expected, "max_iter = {max_iter}");
+        }
+        assert!(apply_color_map(Vec::new(), 64).is_empty());
     }
 
     /// 保存したPNGの画像とメタデータが、保存に使った設定と一致すること
