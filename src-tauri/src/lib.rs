@@ -2,6 +2,7 @@ mod calculate;
 mod btm;
 mod multi_precision;
 mod newton;
+mod orbit_skip;
 mod precision;
 mod special_function;
 

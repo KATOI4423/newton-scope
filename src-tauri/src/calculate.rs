@@ -33,6 +33,7 @@ use crate::newton::{
     NewtonMap,
     View,
 };
+use crate::orbit_skip::SkipCalc;
 use crate::precision::{
     convert_real,
     Level,
@@ -338,7 +339,10 @@ impl Fractal {
 
     /// 指定された矩形領域の反復回数を計算する
     fn render(&self, rect: &Rect) -> Vec<u16> {
-        with_fractal!(self, f => render_direct(f, rect))
+        match self {
+            Self::F64(f) => render_direct(f, rect),
+            Self::F106(f) => render_with_skip(f, rect),
+        }
     }
 }
 
@@ -513,12 +517,26 @@ pub async fn zoom_view(level: i32, x: f64, y: f64) {
     }).await;
 }
 
+/// すべての反復を、型 T で計算する
 fn render_direct<T: Precision>(fr: &FractalInner<T>, rect: &Rect) -> Vec<u16> {
     let pixel = DirectCalc {
         map: NewtonMap::new(fr.formulac().newton().clone(), T::Complex::one()),
         view: fr.view(),
         max_itr: fr.max_iter(),
     };
+    btm::calc_rect(&pixel, rect)
+}
+
+/// 型 T の計算をできるだけ省略し、残りの反復を f64 で計算する
+fn render_with_skip<T: Precision>(fr: &FractalInner<T>, rect: &Rect) -> Vec<u16> {
+    let low = Formulac::new(fr.formula()).expect("The formula has already been compiled once");
+    let pixel = SkipCalc::new(
+        NewtonMap::new(fr.formulac().newton().clone(), T::Complex::one()),
+        NewtonMap::new(low.newton().clone(), Complex::one()),
+        fr.view(),
+        rect,
+        fr.max_iter(),
+    );
     btm::calc_rect(&pixel, rect)
 }
 
@@ -803,6 +821,20 @@ mod tests {
         fractal.adjust_precision();
         let Fractal::F64(f) = &fractal else { panic!("f64 is enough for 512 px") };
         assert_eq!((f.formula(), *f.canvas().center()), ("z^4 - 1", Complex::new(0.386, 0.427)));
+    }
+
+    /// 深いズームでも、画像の一部だけを描画しても、すべての反復を F106 で計算した結果と一致すること
+    #[test]
+    fn f106_render_matches_direct_calculation() {
+        const ZOOM_LEVEL: i32 = 480;
+        for formula in ["z^3 - 1", "gamma(z) - 1"] {
+            let mut fractal = fractal_at(ZOOM_LEVEL, 64, 0.0, 0.0);
+            with_fractal!(&mut fractal, f => f.set_formula(formula).unwrap());
+            let Fractal::F106(f) = &fractal else { panic!("f64 is not enough") };
+            for rect in [Rect { x: 0, y: 0, width: 64, height: 64 }, Rect { x: 50, y: 0, width: 14, height: 64 }] {
+                assert_eq!(fractal.render(&rect), render_direct(f, &rect), "{formula}, {rect:?}");
+            }
+        }
     }
 
     /// フロントエンドで Uint16Array として読めるバイト列を返すこと

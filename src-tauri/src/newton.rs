@@ -127,17 +127,26 @@ where
 
 /// # 反復 z1 -> z2 で収束したかどうかを判定する
 #[inline]
-pub fn has_converged<C>(z1: &C, z2: &C) -> bool
+fn has_converged<C>(z1: &C, z2: &C) -> bool
 where
     C: CalcComplex,
 {
     is_same(z1, z2, C::Real::from_f64(CONVERGENCE_ERROR))
 }
 
-/// # 収束するまでの反復回数を計算する
-///
-/// max_itr 回以内に収束しない場合は、max_itr を返す
-pub fn calc_escape_time<C>(z: C, map: &NewtonMap<C>, scratch: &mut Scratch<C>, max_itr: u16) -> u16
+/// 反復を途中まで計算した結果
+pub enum Outcome<C> {
+    /// この回数で収束した
+    Converged(u16),
+    /// 反復を続けても収束しない
+    NeverConverges,
+    /// 収束しないまま、指定された回数の反復を終えた. 最後の値を保持する
+    Unfinished(C),
+}
+
+/// # 収束するまで、最大 max_itr 回反復する
+#[inline]
+pub fn iterate<C>(z: C, map: &NewtonMap<C>, scratch: &mut Scratch<C>, max_itr: u16) -> Outcome<C>
 where
     C: CalcComplex,
 {
@@ -152,13 +161,13 @@ where
         let z2 = map.step(z1.clone(), scratch);
 
         if has_converged(&z1, &z2) {
-            return n;
+            return Outcome::Converged(n);
         }
         if is_nan(&z2) {
-            break; // 以降も NaN のままで、収束しない
+            return Outcome::NeverConverges; // 以降も NaN のまま
         }
         if is_identical(&z2, &checkpoint) {
-            break; // 以降も同じ軌道を繰り返し、収束しない
+            return Outcome::NeverConverges; // 以降も同じ軌道を繰り返す
         }
         if n == next_checkpoint {
             checkpoint = z2.clone();
@@ -168,7 +177,21 @@ where
         z1 = z2;
     }
 
-    max_itr
+    Outcome::Unfinished(z1)
+}
+
+/// # 収束するまでの反復回数を計算する
+///
+/// max_itr 回以内に収束しない場合は、max_itr を返す
+#[inline]
+pub fn calc_escape_time<C>(z: C, map: &NewtonMap<C>, scratch: &mut Scratch<C>, max_itr: u16) -> u16
+where
+    C: CalcComplex,
+{
+    match iterate(z, map, scratch, max_itr) {
+        Outcome::Converged(n) => n,
+        Outcome::NeverConverges | Outcome::Unfinished(_) => max_itr,
+    }
 }
 
 /// すべての反復を、同じ精度で計算する

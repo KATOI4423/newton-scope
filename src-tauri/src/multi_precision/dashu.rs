@@ -678,6 +678,15 @@ impl <const N: usize> Real for MD<N> {
 }
 
 impl <const N: usize> RealMath for MD<N> {
+    const EPSILON: f64 = {
+        let (mut epsilon, mut n) = (2.0, 0);
+        while n < N {
+            epsilon /= 2.0;
+            n += 1;
+        }
+        epsilon
+    };
+
     // Basic
     fn is_sign_negative(&self) -> bool {
         *self < Self::zero()

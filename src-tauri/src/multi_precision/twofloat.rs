@@ -509,6 +509,8 @@ impl Real for F106 {
 }
 
 impl RealMath for F106 {
+    const EPSILON: f64 = f64::EPSILON * f64::EPSILON;
+
     // Basic
     fn from_f64(v: f64) -> Self {
         Self { inner: TwoFloat::from_f64(v) }

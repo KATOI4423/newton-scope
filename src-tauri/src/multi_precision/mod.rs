@@ -28,6 +28,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     + Clone
     + std::fmt::Debug
 {
+    /// The difference between 1 and the next larger value.
+    const EPSILON: f64;
+
     // Basic
     /// Creates a value from an [`f64`].
     fn from_f64(v: f64) -> Self;
@@ -125,6 +128,8 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
 }
 
 impl RealMath for f64 {
+    const EPSILON: f64 = f64::EPSILON;
+
     fn from_f64(v: f64) -> Self { v }
     fn to_f64(&self) -> f64 { *self }
     fn fract(self) -> Self { self.fract() }
@@ -168,6 +173,10 @@ pub(crate) trait CalcComplex:
 {
     fn from_c64(z: Complex<f64>) -> Self {
         Self::from_parts(Self::Real::from_f64(z.re), Self::Real::from_f64(z.im))
+    }
+
+    fn to_c64(&self) -> Complex<f64> {
+        Complex::new(self.re().to_f64(), self.im().to_f64())
     }
 }
 

@@ -53,11 +53,10 @@ impl Level {
     /// 精度の低い順
     const ALL: [Self; 2] = [Self::F64, Self::F106];
 
-    /// 1 の隣の値との差
     const fn epsilon(self) -> f64 {
         match self {
-            Self::F64 => f64::EPSILON,
-            Self::F106 => f64::EPSILON * f64::EPSILON,
+            Self::F64 => <f64 as RealMath>::EPSILON,
+            Self::F106 => <F106 as RealMath>::EPSILON,
         }
     }
 
