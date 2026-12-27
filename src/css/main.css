@@ -30,6 +30,41 @@ html, body {
     gap: 8px;
 }
 
+.view {
+    display: flex;
+    gap: 8px;
+}
+
+.color-bar {
+    position: relative;
+    display: flex;
+    padding-left: 20px; /* 色の帯と目盛りとの間隔 */
+    font-size: 12px;
+    color: #444;
+}
+.color-bar[hidden] {
+    display: none;
+}
+
+/* canvas 自体のピクセル数が、配置に影響しないようにする */
+#colorScale {
+    position: absolute;
+    left: 0;
+    width: 16px;
+    height: 100%;
+    object-fit: fill; /* 縦横比を保たずに、帯の全体を塗る */
+    border-radius: 4px;
+}
+
+.color-ticks {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    /* Max Iterations の最大値 4096 の桁数に固定し、値が変わっても画像の大きさが変わらないようにする */
+    width: 4ch;
+    font-variant-numeric: tabular-nums;
+}
+
 canvas {
     display: block;
     object-fit: contain;

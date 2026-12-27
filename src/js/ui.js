@@ -13,6 +13,9 @@ const elements = {
     wrap:       document.querySelector('.canvas-wrap'),
     canvas:     document.getElementById('fractal'),
     coords:     document.querySelector('.coords'),
+    colorBar:   document.getElementById('colorBar'),
+    colorScale: document.getElementById('colorScale'),
+    colorTicks: document.getElementById('colorTicks'),
     precision:  document.getElementById('precision'),
     center:     document.getElementById('center'),
     scale:      document.getElementById('scale'),
@@ -23,6 +26,7 @@ const elements = {
     maxIter:    document.getElementById('maxIter'),
     iterRange:  document.getElementById('iterRange'),
     zoomSpeed:  document.getElementById('zoomSpeed'),
+    showColorBar: document.getElementById('showColorBar'),
     resetBtn:   document.getElementById('resetBtn'),
     saveBtn:    document.getElementById('saveBtn'),
     importBtn:  document.getElementById('importBtn'),
@@ -136,10 +140,11 @@ async function applyDefault() {
     elements.presetSize.value = defaultSize;
 
     syncMaxIterInputs(defaultMaxIter);
-    await updateColorTable();
+    await updateColors();
     state.prevMaxIter = defaultMaxIter;
 
     elements.zoomSpeed.value = DEFAULT_ZOOM_SPEED;
+    setColorBarVisible(true);
 
     await invoke("set_size", { size: defaultSize });
     await updateInfoStr();
@@ -221,6 +226,37 @@ async function updateInfoStr() {
     elements.scale.textContent = scale;
 }
 
+/** 画像と色バーの色を、現在の設定に合わせて更新する. 画像は描画し直さない */
+async function updateColors() {
+    drawColorBar(await updateColorTable());
+}
+
+/**
+ * 色バーを描く. 下端が反復回数 0、上端が最大反復回数を表す
+ * @param {Uint8Array} colors 反復回数の順に並べた色 (RGBA)
+ */
+function drawColorBar(colors) {
+    const TICK_INTERVALS = 4;
+    const BYTES_PER_COLOR = 4;
+    const maxIter = colors.length / BYTES_PER_COLOR - 1;
+
+    const { width, height } = elements.colorScale;
+    const context = elements.colorScale.getContext('2d');
+    for (let y = 0; y < height; ++y) {
+        const iter = Math.round(maxIter * (1 - y / (height - 1)));
+        const [r, g, b] = colors.subarray(iter * BYTES_PER_COLOR);
+        context.fillStyle = `rgb(${r}, ${g}, ${b})`;
+        context.fillRect(0, y, width, 1);
+    }
+
+    const ticks = Array.from({ length: TICK_INTERVALS + 1 }, (_, i) => {
+        const tick = document.createElement('span');
+        tick.textContent = Math.round(maxIter * (1 - i / TICK_INTERVALS));
+        return tick;
+    });
+    elements.colorTicks.replaceChildren(...ticks);
+}
+
 /** fexprの状態をチェックして、applyボタンの見た目を更新する */
 function updateApplyButtonState() {
     const applyBtn = document.getElementById('applyFexprBtn');
@@ -237,13 +273,17 @@ function updateApplyButtonState() {
 
 // ----- Interaction Handlers ------------------
 
-/** ResizeObserver: サイズ変更を検知し、rectをキャッシュする */
-const resizeObserver = new ResizeObserver(() => {
+/** 空いている領域に合わせて画像の表示サイズを決め、rectをキャッシュする */
+function layoutCanvas() {
     const wrapRect = elements.wrap.getBoundingClientRect();
     const coordsRect = elements.coords.getBoundingClientRect();
 
     const availableHeight = wrapRect.height - coordsRect.height;
-    const availableWidth = wrapRect.width;
+    // 色バーを表示していないときは、画像との間隔も含めて 0 になる
+    const colorBarWidth = elements.colorBar.hidden
+        ? 0
+        : elements.colorBar.offsetWidth + parseFloat(getComputedStyle(elements.colorBar.parentElement).columnGap);
+    const availableWidth = wrapRect.width - colorBarWidth;
     const sizeVal = Math.min(availableWidth, availableHeight);
 
     elements.canvas.style.width = `${sizeVal}px`;
@@ -257,7 +297,8 @@ const resizeObserver = new ResizeObserver(() => {
         left: r.left,
         top: r.top,
     };
-});
+}
+const resizeObserver = new ResizeObserver(layoutCanvas);
 resizeObserver.observe(elements.wrap);
 
 /** zoom処理 */
@@ -462,6 +503,16 @@ function syncMaxIterInputs(value) {
 }
 
 
+/** 色バーの表示を切り替え、空いた幅に合わせて画像の表示サイズを変える */
+function setColorBarVisible(isVisible) {
+    elements.showColorBar.checked = isVisible;
+    elements.colorBar.hidden = !isVisible;
+    layoutCanvas();
+}
+elements.showColorBar.addEventListener('change', () => {
+    setColorBarVisible(elements.showColorBar.checked);
+});
+
 // iterRangeはinputイベントが大量に来るので、Debounce処理を行う
 let iterTimer;
 elements.iterRange.addEventListener('input', () => {
@@ -492,7 +543,7 @@ async function innerSetMaxIter(value) {
 
     try {
         await invoke("set_max_iter", { maxIter: value });
-        await updateColorTable();
+        await updateColors();
         await withSpinner(async () => updateTile(state.size, state.size));
         state.prevMaxIter = value;
     } catch (error) {
@@ -616,7 +667,7 @@ async function importPng(path) {
     elements.presetSize.value = size;
     setSize(size);
 
-    syncMaxIterInputs(maxIter); await updateColorTable(); state.prevMaxIter = maxIter;
+    syncMaxIterInputs(maxIter); await updateColors(); state.prevMaxIter = maxIter;
     elements.precision.textContent = precision;
     elements.center.textContent = center;
     elements.scale.textContent = scale;

@@ -213,15 +213,15 @@ export function updateTexture(data, width, height, x = 0, y = 0) {
 
 /**
  * 反復回数に割り当てる色を、現在の設定に合わせて更新する. 画面は描画し直さない
- * @returns {Promise<void>}
+ * @returns {Promise<Uint8Array>} 反復回数の順に並べた色 (RGBA)
  */
 export async function updateColorTable() {
-    if (!gl) return;
     const colors = new Uint8Array(toArrayBuffer(await invoke("get_color_table")));
 
     gl.activeTexture(gl.TEXTURE1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, colors.length / 4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, colors);
     gl.activeTexture(gl.TEXTURE0);
+    return colors;
 }
 
 /**

@@ -11,7 +11,13 @@
 <body>
   <div class="app">
     <div class="canvas-wrap">
-      <canvas id="fractal" width="1024" height="1024"></canvas>
+      <div class="view">
+        <canvas id="fractal" width="1024" height="1024"></canvas>
+        <div class="color-bar" id="colorBar">
+          <canvas id="colorScale" width="16" height="1024"></canvas>
+          <div class="color-ticks" id="colorTicks"></div>
+        </div>
+      </div>
       <div class="coords" id="status">
         Click / drag to pan, mousewheel to zoom | Precision: <span id="precision"> - </span> Center: <span id="center"> - </span> Scale: <span id="scale"> - </span>
       </div>
@@ -64,6 +70,13 @@
           <option value="4">x4 (1.41 times)</option>
           <option value="8">x8 (2 times)</option>
         </select>
+      </div>
+
+      <div class="field">
+        <label for="showColorBar">
+          <input id="showColorBar" type="checkbox" checked />
+          Color Bar ― <span class="small">Show iterations of each color</span>
+        </label>
       </div>
 
       <div class="field">
