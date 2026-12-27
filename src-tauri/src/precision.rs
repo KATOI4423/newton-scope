@@ -4,7 +4,7 @@
 //!
 //! 精度を追加するときは、次の3つを行う。
 //!  1. 実数型に `RealMath`、複素数型に `ComplexNum`・`Gamma`・`Digamma` を実装する
-//!  2. `Level` に列挙子を加え、実数型に `Precision` を実装する
+//!  2. `Level` に列挙子を加え、1つ下の精度の `Level::higher` をそれに変え、実数型に `Precision` を実装する
 //!  3. calculate.rs の `Fractal` と `with_fractal!` に列挙子を加える
 
 use num_complex::Complex;
@@ -50,8 +50,20 @@ pub(crate) enum Level {
 }
 
 impl Level {
+    const LOWEST: Self = Self::F64;
+
+    /// # 1段階高い精度を返す
+    const fn higher(self) -> Option<Self> {
+        match self {
+            Self::F64 => Some(Self::F106),
+            Self::F106 => None,
+        }
+    }
+
     /// 精度の低い順
-    const ALL: [Self; 2] = [Self::F64, Self::F106];
+    fn all() -> impl Iterator<Item = Self> {
+        std::iter::successors(Some(Self::LOWEST), |level| level.higher())
+    }
 
     const fn epsilon(self) -> f64 {
         match self {
@@ -71,14 +83,17 @@ impl Level {
         /// 隣り合うピクセルの間隔が、刻み幅の何倍以上必要か
         const MIN_ULPS_PER_PIXEL: f64 = 4.0;
 
-        let [.., highest] = Self::ALL;
-        Self::ALL.into_iter()
-            .find(|level| pixel_width >= MIN_ULPS_PER_PIXEL * level.epsilon() * magnitude)
-            .unwrap_or(highest)
+        let mut level = Self::LOWEST;
+        while pixel_width < MIN_ULPS_PER_PIXEL * level.epsilon() * magnitude
+            && let Some(higher) = level.higher()
+        {
+            level = higher;
+        }
+        level
     }
 
     pub fn from_index(index: usize) -> Option<Self> {
-        Self::ALL.into_iter().find(|level| level.index() == index)
+        Self::all().find(|level| level.index() == index)
     }
 
     pub const fn index(self) -> usize {
@@ -122,12 +137,19 @@ mod tests {
         assert_eq!(Level::required(0.0, 1.0), Level::F106);
     }
 
+    /// 保存済みの画像を読み込めるように、番号が変わらないこと
     #[test]
-    fn level_index_round_trips() {
-        for level in Level::ALL {
-            assert_eq!(Level::from_index(level.index()), Some(level));
+    fn level_index_is_stable() {
+        for (index, level) in [(0, Level::F64), (1, Level::F106)] {
+            assert_eq!(level.index(), index);
+            assert_eq!(Level::from_index(index), Some(level));
         }
-        assert_eq!(Level::from_index(Level::ALL.len()), None);
+        assert_eq!(Level::from_index(Level::all().count()), None);
+    }
+
+    #[test]
+    fn levels_are_in_ascending_order_of_precision() {
+        assert!(Level::all().is_sorted_by(|a, b| a.epsilon() > b.epsilon()));
     }
 
     #[test]
