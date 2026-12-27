@@ -388,8 +388,8 @@ window.addEventListener('keydown', (e) => {
 // ----- UI Component Handlers -----------------
 
 async function setFexpr() {
+    const f = elements.fexpr.value; // 順番を待つ間に編集されても、確定した時点の数式を使う
     await enqueueRender(() => withSpinner(async () => {
-        const f = elements.fexpr.value;
         if (f === state.prevFormula) {
             return;
         }
