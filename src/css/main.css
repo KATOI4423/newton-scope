@@ -82,6 +82,12 @@ canvas {
     text-align: left;
     font-size: 13px;
     color: #444;
+    /* 高精度の座標は1つで1行を超えるので、数字の途中でも折り返す */
+    overflow-wrap: anywhere;
+    /* f64 の座標の桁数はズームのたびに変わるので、2行分の高さを確保し、画像の大きさが変わらないようにする */
+    line-height: 18px;
+    min-height: 49px;
+    flex-shrink: 0;
 }
 
 /* 精度の名前の長さが変わっても、後ろの Center と Scale が動かないようにする */

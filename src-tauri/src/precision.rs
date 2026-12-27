@@ -17,7 +17,10 @@ use crate::multi_precision::{
     CalcComplex,
     ComplexF106,
     F106,
+    F256,
+    F512,
     RealMath,
+    WrappedComplex,
 };
 use crate::special_function::gamma::{
     Digamma,
@@ -40,6 +43,14 @@ impl Precision for F106 {
     type Complex = ComplexF106;
 }
 
+impl Precision for F256 {
+    type Complex = WrappedComplex<Self>;
+}
+
+impl Precision for F512 {
+    type Complex = WrappedComplex<Self>;
+}
+
 /// 精度の段階
 ///
 /// 番号は保存した画像に書き込むので、変更しない
@@ -47,6 +58,8 @@ impl Precision for F106 {
 pub(crate) enum Level {
     F64 = 0,
     F106 = 1,
+    F256 = 2,
+    F512 = 3,
 }
 
 impl Level {
@@ -56,7 +69,9 @@ impl Level {
     const fn higher(self) -> Option<Self> {
         match self {
             Self::F64 => Some(Self::F106),
-            Self::F106 => None,
+            Self::F106 => Some(Self::F256),
+            Self::F256 => Some(Self::F512),
+            Self::F512 => None,
         }
     }
 
@@ -70,6 +85,8 @@ impl Level {
         match self {
             Self::F64 => "f64",
             Self::F106 => "F106",
+            Self::F256 => "F256",
+            Self::F512 => "F512",
         }
     }
 
@@ -77,6 +94,8 @@ impl Level {
         match self {
             Self::F64 => <f64 as RealMath>::EPSILON,
             Self::F106 => <F106 as RealMath>::EPSILON,
+            Self::F256 => <F256 as RealMath>::EPSILON,
+            Self::F512 => <F512 as RealMath>::EPSILON,
         }
     }
 
@@ -152,24 +171,28 @@ mod tests {
         assert_eq!(Level::required(1e-16, 1.0), Level::F106);
         assert_eq!(Level::required(1e-13, 1.0), Level::F64);
         assert_eq!(Level::required(1e-13, 1e3), Level::F106);
+        assert_eq!(Level::required(1e-30, 1.0), Level::F106);
+        assert_eq!(Level::required(1e-32, 1.0), Level::F256);
+        assert_eq!(Level::required(1e-75, 1.0), Level::F256);
+        assert_eq!(Level::required(1e-77, 1.0), Level::F512);
         // どの精度でも足りない場合
-        assert_eq!(Level::required(1e-60, 1.0), Level::F106);
-        assert_eq!(Level::required(0.0, 1.0), Level::F106);
+        assert_eq!(Level::required(1e-160, 1.0), Level::F512);
+        assert_eq!(Level::required(0.0, 1.0), Level::F512);
     }
 
     #[test]
     fn no_level_is_available_beyond_highest_precision() {
         assert!(Level::is_available(1e-3, 1.0));
-        assert!(Level::is_available(1e-30, 1.0));
-        assert!(!Level::is_available(1e-30, 1e3));
-        assert!(!Level::is_available(1e-60, 1.0));
+        assert!(Level::is_available(1e-152, 1.0));
+        assert!(!Level::is_available(1e-152, 1e3));
+        assert!(!Level::is_available(1e-160, 1.0));
         assert!(!Level::is_available(0.0, 1.0));
     }
 
     /// 保存済みの画像を読み込めるように、番号が変わらないこと
     #[test]
     fn level_index_is_stable() {
-        for (index, level) in [(0, Level::F64), (1, Level::F106)] {
+        for (index, level) in [(0, Level::F64), (1, Level::F106), (2, Level::F256), (3, Level::F512)] {
             assert_eq!(level.index(), index);
             assert_eq!(Level::from_index(index), Some(level));
         }
@@ -197,5 +220,13 @@ mod tests {
         assert_eq!(convert_real::<F106, F106>(&-x), -x);
         assert_eq!(convert_real::<f64, F106>(&0.0), F106::from_f64(0.0));
         assert!(convert_real::<f64, f64>(&f64::NAN).is_nan());
+
+        let y = F512::from_f64(-1.0) / F512::from_f64(3.0);
+        assert_eq!(convert_real::<F512, F512>(&y), y);
+        let z = F256::from_f64(-1.0) / F256::from_f64(3.0);
+        assert_eq!(convert_real::<F256, F512>(&z), z.resize());
+        // 桁を減らすときの誤差は、最下位の桁の1つ分以下
+        assert!((convert_real::<F512, F256>(&y) - z).abs() <= F256::from_f64(<F256 as RealMath>::EPSILON));
+        assert!((convert_real::<F256, F106>(&z) + x).abs().to_f64() <= <F106 as RealMath>::EPSILON);
     }
 }

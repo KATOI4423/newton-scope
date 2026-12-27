@@ -288,7 +288,8 @@ function layoutCanvas() {
     const wrapRect = elements.wrap.getBoundingClientRect();
     const coordsRect = elements.coords.getBoundingClientRect();
 
-    const availableHeight = wrapRect.height - coordsRect.height;
+    const rowGap = parseFloat(getComputedStyle(elements.wrap).rowGap) || 0;
+    const availableHeight = wrapRect.height - coordsRect.height - rowGap;
     // 色バーを表示していないときは、画像との間隔も含めて 0 になる
     const colorBarWidth = elements.colorBar.hidden
         ? 0
@@ -310,6 +311,8 @@ function layoutCanvas() {
 }
 const resizeObserver = new ResizeObserver(layoutCanvas);
 resizeObserver.observe(elements.wrap);
+// 座標の桁数が増えて行数が変わると、画像に使える高さも変わる
+resizeObserver.observe(elements.coords);
 
 /** zoom処理 */
 async function zoomProcess() {

@@ -28,6 +28,8 @@ use crate::color::{
 use crate::multi_precision::{
     CalcComplex,
     F106,
+    F256,
+    F512,
     RealMath,
 };
 use crate::newton::{
@@ -210,8 +212,8 @@ impl<T: Precision> Canvas<T> {
         self.width_f64() / f64::from(self.size)
     }
 
-    fn scale(&self) -> T {
-        T::from_f64(2.0f64.powf(self.zoom_level as f64 * Self::zoom_step()))
+    fn scale(&self) -> f64 {
+        2.0f64.powf(self.zoom_level as f64 * Self::zoom_step())
     }
 }
 
@@ -342,6 +344,8 @@ impl<T: Precision> Default for FractalInner<T> {
 enum Fractal {
     F64(FractalInner<f64>),
     F106(FractalInner<F106>),
+    F256(FractalInner<F256>),
+    F512(FractalInner<F512>),
 }
 
 /// 計算精度によらず同じ処理を、`Fractal` の中身に対して行う
@@ -350,6 +354,8 @@ macro_rules! with_fractal {
         match $fractal {
             Fractal::F64($f) => $body,
             Fractal::F106($f) => $body,
+            Fractal::F256($f) => $body,
+            Fractal::F512($f) => $body,
         }
     };
 }
@@ -365,6 +371,8 @@ impl Fractal {
         match self {
             Self::F64(_) => Level::F64,
             Self::F106(_) => Level::F106,
+            Self::F256(_) => Level::F256,
+            Self::F512(_) => Level::F512,
         }
     }
 
@@ -372,7 +380,6 @@ impl Fractal {
     ///
     /// 表示範囲または画像サイズを変更した後に呼ぶ
     fn adjust_precision(&mut self) {
-        // TODO: F106 でも不足する場合のために、更に高精度な型の実装
         let level = with_fractal!(self, f => f.required_level());
         if level != self.level() {
             *self = self.convert(level);
@@ -394,6 +401,8 @@ impl Fractal {
         match level {
             Level::F64 => Self::F64(with_fractal!(self, f => f.convert())),
             Level::F106 => Self::F106(with_fractal!(self, f => f.convert())),
+            Level::F256 => Self::F256(with_fractal!(self, f => f.convert())),
+            Level::F512 => Self::F512(with_fractal!(self, f => f.convert())),
         }
     }
 
@@ -402,6 +411,8 @@ impl Fractal {
         match self {
             Self::F64(f) => render_direct(f, rect),
             Self::F106(f) => render_with_skip(f, rect),
+            Self::F256(f) => render_with_skip(f, rect),
+            Self::F512(f) => render_with_skip(f, rect),
         }
     }
 }
@@ -792,6 +803,8 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         let mut fractal = match level {
             Level::F64 => Fractal::F64(import_from_png_build_fractal_inner(metadata_text)?),
             Level::F106 => Fractal::F106(import_from_png_build_fractal_inner(metadata_text)?),
+            Level::F256 => Fractal::F256(import_from_png_build_fractal_inner(metadata_text)?),
+            Level::F512 => Fractal::F512(import_from_png_build_fractal_inner(metadata_text)?),
         };
         fractal.adjust_precision();
         let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter(), fr.palette()));
@@ -881,7 +894,7 @@ mod tests {
                             assert!((re + pixel) - re > pixel * 0.5 && (re + pixel) - re < pixel * 1.5);
                             assert!((im + pixel) - im > pixel * 0.5 && (im + pixel) - im < pixel * 1.5);
                         },
-                        Fractal::F106(_) => switched = true,
+                        _ => switched = true,
                     }
                 }
                 assert!(switched, "{size}px at ({re}, {im})");
@@ -918,11 +931,11 @@ mod tests {
         const MOUSE: (f64, f64) = (0.8, 0.3);
         for (size, re, im) in [(512, 0.0, 0.0), (512, 1.593, 0.2), (8192, 0.386, 0.427), (512, 100.0, -3.0)] {
             let mut fractal = fractal_at(0, size, re, im);
-            let steps = (0..2000).take_while(|_| fractal.zoom(1, MOUSE.0, MOUSE.1)).count();
+            let steps = (0..5000).take_while(|_| fractal.zoom(1, MOUSE.0, MOUSE.1)).count();
             let limit = canvas_state(&fractal);
             assert_eq!(limit.0, steps as i32);
 
-            let Fractal::F106(f) = &fractal else { panic!("stopped before the highest precision") };
+            let Fractal::F512(f) = &fractal else { panic!("stopped before the highest precision") };
             let (pixel, magnitude) = (f.canvas().pixel_width(), f.canvas().magnitude());
             assert!(Level::is_available(pixel, magnitude));
             assert!(!Level::is_available(pixel * 0.9, magnitude), "stopped too early at {steps}");
@@ -943,11 +956,49 @@ mod tests {
     /// 画像サイズの変更などで既に限界を超えている場合も、縮小で戻れること
     #[test]
     fn zoom_out_is_possible_beyond_precision_limit() {
-        let mut fractal = fractal_at(900, 512, 0.386, 0.427);
+        const BEYOND_LIMIT: i32 = 4200;
+        let mut fractal = fractal_at(BEYOND_LIMIT, 512, 0.386, 0.427);
         assert!(!fractal.zoom(1, 0.5, 0.5));
         assert!(!fractal.zoom(0, 0.5, 0.5));
         assert!(fractal.zoom(-1, 0.5, 0.5));
-        assert_eq!(canvas_state(&fractal).0, 899);
+        assert_eq!(canvas_state(&fractal).0, BEYOND_LIMIT - 1);
+    }
+
+    /// 拡大に合わせて精度が上がり、縮小すると戻ること. 中心座標の桁も失われないこと
+    #[test]
+    fn precision_follows_zoom() {
+        let mut fractal = fractal_at(0, 512, 0.386, 0.427);
+        let mut levels = vec![fractal.level()];
+        while fractal.zoom(8, 0.8, 0.3) {
+            if levels.last() != Some(&fractal.level()) {
+                levels.push(fractal.level());
+            }
+        }
+        assert_eq!(levels, [Level::F64, Level::F106, Level::F256, Level::F512]);
+
+        // 拡大する前から映っていた点は、縮小しても画像の中に残る
+        while with_fractal!(&fractal, f => f.canvas().zoom_level) > 0 {
+            assert!(fractal.zoom(-8, 0.5, 0.5));
+        }
+        let Fractal::F64(f) = &fractal else { panic!("f64 is enough") };
+        assert!((f.canvas().center().re - (0.386 + 0.3 * 2.0)).abs() < 1e-14);
+        assert!((f.canvas().center().im - (0.427 + 0.2 * 2.0)).abs() < 1e-14);
+    }
+
+    /// F256 と F512 の中心座標が、保存と読み込みで1ビットも変わらないこと
+    #[test]
+    fn high_precision_fractals_survive_png_metadata() {
+        fn check<T: Precision>(fr: &mut FractalInner<T>) {
+            let x = T::from_f64(1.0) / T::from_f64(7.3);
+            fr.canvas_mut().set_center(x.clone(), -x / T::from_f64(3.0e5));
+            let (text, _, _) = save_png_get_data(fr).unwrap();
+            let chunk = TEXtChunk { keyword: "FractalParameters".into(), text };
+            let loaded: FractalInner<T> = import_from_png_build_fractal_inner(&chunk).unwrap();
+            assert_eq!(loaded.canvas().center(), fr.canvas().center());
+        }
+        for level in [Level::F256, Level::F512] {
+            with_fractal!(&mut Fractal::default().convert(level), f => check(f));
+        }
     }
 
     /// 深いズームでも、画像の一部だけを描画しても、すべての反復を F106 で計算した結果と一致すること
