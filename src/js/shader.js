@@ -328,6 +328,7 @@ function switchTexture() {
     let temp = texture.front;
     texture.front = texture.back;
     texture.back = temp;
+    gl.bindTexture(gl.TEXTURE_2D, texture.front);
 }
 
 /**
@@ -361,18 +362,20 @@ export async function updateTile(pixelDx, pixelDy) {
     }, PREVIEW_DELAY_MSEC);
 
     const requests = calc_request_rects(pixelDx, pixelDy, totalSize);
-    let tiles;
+    let tiles = [];
     try {
         tiles = await Promise.all(requests.map(fetchTile));
     } finally {
+        // 計算に失敗しても表示範囲は移動しているので、画像の位置は必ず合わせる
         clearTimeout(previewTimer);
+        slideCopyTexture(totalSize, pixelDx, pixelDy);
+        switchTexture();
+        tiles.forEach((tile, i) => {
+            const { x, y, w, h } = requests[i];
+            updateTexture(tile, w, h, x, y);
+        });
+        renderFrame();
     }
-
-    slideCopyTexture(totalSize, pixelDx, pixelDy);
-    switchTexture();
-    requests.forEach((req, i) => updateTexture(tiles[i], req.w, req.h, req.x, req.y));
-
-    renderFrame();
 }
 
 /**
