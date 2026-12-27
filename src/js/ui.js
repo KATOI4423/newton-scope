@@ -31,6 +31,7 @@ const elements = {
 const state = {
     prevFormula:    "",
     prevMaxIter:    0,
+    size:           0, // 適用済みの画像サイズ (選択直後のpresetSizeの値とは異なることがある)
     wheelAccum:     0,
     isDragging:     false,
     // 入力蓄積用バッファ
@@ -79,6 +80,21 @@ async function withSpinner(func, delayMsec = 500) {
     }
 }
 
+/** 最後に登録された描画処理 */
+let lastRender = Promise.resolve();
+
+/**
+ * 設定の変更から描画までの処理を、登録順に1つずつ実行する
+ * 同時に実行すると、変更前の設定で計算した結果を、変更後のテクスチャに書き込むことがある
+ * @param {Function} func 実行する処理
+ * @returns {Promise} funcの結果
+ */
+function enqueueRender(func) {
+    const result = lastRender.then(func);
+    lastRender = result.catch(() => {}); // エラーは呼び出し元に伝わるので、ここでは後続の処理を続けるために無視する
+    return result;
+}
+
 
 // ----- Initialization & Config ---------------
 
@@ -95,6 +111,10 @@ async function setDefault(isUserClidked) {
         }
     }
 
+    await enqueueRender(applyDefault);
+}
+
+async function applyDefault() {
     await invoke("initialize");
 
     const [defaultFormula, defaultSize, defaultMaxIter] = await Promise.all([
@@ -238,10 +258,9 @@ async function zoomProcess() {
 
     await withSpinner(async () => {
         try {
-            const size = Number(elements.presetSize.value);
             await invoke("zoom_view", { level, x, y });
             await updateInfoStr();
-            await updateTile(size, size);
+            await updateTile(state.size, state.size);
         } finally {
             state.isRendering = false;
             // 処理中に入力があれば、次のループにて処理する
@@ -252,7 +271,7 @@ async function zoomProcess() {
 
 /** move処理 */
 async function moveProcess() {
-    const texSize = Number(elements.presetSize.value);
+    const texSize = state.size;
 
     // ゼロ除算防止
     const rectW = state.rect.width || 1;
@@ -300,20 +319,21 @@ async function moveProcess() {
  * かつ、Rust側がBusyの場合は入力を蓄積する
  */
 async function interactionLoop() {
-    if (state.isRendering) {
+    // 初期化が終わるまで (sizeが0の間) は、入力を蓄積するだけにする
+    if (state.isRendering || state.size === 0) {
         requestAnimationFrame(interactionLoop);
         return;
     }
 
     if (state.pendingZoom.level !== 0) {
         state.isRendering = true;
-        await zoomProcess();
+        await enqueueRender(zoomProcess);
         return;
     }
 
     if ((state.pendingMove.dx !== 0) || (state.pendingMove.dy !== 0)) {
         state.isRendering = true;
-        await moveProcess();
+        await enqueueRender(moveProcess);
         return;
     }
 
@@ -368,7 +388,7 @@ window.addEventListener('keydown', (e) => {
 // ----- UI Component Handlers -----------------
 
 async function setFexpr() {
-    await withSpinner(async () => {
+    await enqueueRender(() => withSpinner(async () => {
         const f = elements.fexpr.value;
         if (f === state.prevFormula) {
             return;
@@ -381,11 +401,10 @@ async function setFexpr() {
             throw Error("Failed to set formula", f, e);
         }
 
-        const size = Number(elements.presetSize.value);
-        await updateTile(size, size);
+        await updateTile(state.size, state.size);
         state.prevFormula = f;
         updateApplyButtonState();
-    });
+    }));
 }
 elements.fexpr.addEventListener('input', updateApplyButtonState); // 入力を削除して元に戻した際に、ApplyBtnの状態を元に戻せるようにする
 elements.fexpr.addEventListener('keydown', async (e) => {
@@ -424,7 +443,7 @@ elements.iterRange.addEventListener('input', () => {
 
     clearTimeout(iterTimer);
     iterTimer = setTimeout(async () => {
-        await innerSetMaxIter(value);
+        await enqueueRender(() => innerSetMaxIter(value));
     }, 100);
 });
 
@@ -436,15 +455,18 @@ elements.maxIter.addEventListener('change', async () => {
         return;
     }
     syncMaxIterInputs(value);
-    await innerSetMaxIter(value);
+    await enqueueRender(() => innerSetMaxIter(value));
 })
 
 async function innerSetMaxIter(value) {
+    if (value !== elements.maxIter.valueAsNumber) {
+        return; // 順番を待つ間に別の値が入力されたので、古い値での計算は省く
+    }
+
     try {
         await invoke("set_max_iter", { maxIter: value });
         updateMaxIter(value);
-        const size = Number(elements.presetSize.value);
-        await withSpinner(async () => updateTile(size, size));
+        await withSpinner(async () => updateTile(state.size, state.size));
         state.prevMaxIter = value;
     } catch (error) {
         await message(error, { title: "Error", kind: "error" });
@@ -453,6 +475,7 @@ async function innerSetMaxIter(value) {
 }
 
 function setSize(value) {
+    state.size = value;
     elements.canvas.width = value;
     elements.canvas.height = value;
 
@@ -461,9 +484,11 @@ function setSize(value) {
 }
 elements.presetSize.addEventListener('change', async () => {
     const size = Number(elements.presetSize.value);
-    setSize(size);
-    await invoke("set_size", { size });
-    await withSpinner(async () => updateTile(size, size));
+    await enqueueRender(async () => {
+        setSize(size);
+        await invoke("set_size", { size });
+        await withSpinner(async () => updateTile(size, size));
+    });
 });
 
 elements.resetBtn.addEventListener('click', () => {
@@ -506,15 +531,11 @@ elements.saveBtn.addEventListener('click', async () => {
 
 elements.importBtn.addEventListener('click', async () => {
     await withSpinner(async () => {
-        let formula = "";
-        let size = 0;
-        let maxIter = 0;
-        let center = "";
-        let scale = "";
+        let path = null;
 
         try {
             const defaultPath = await join(await pictureDir(), 'NewtonFractal.png');
-            let path = await open({
+            path = await open({
                 title: 'Import from File',
                 defaultPath: defaultPath,
                 multiple: false,
@@ -528,32 +549,48 @@ elements.importBtn.addEventListener('click', async () => {
                 console.info('Import canceled.');
                 return;
             }
-
-            let importResults = await invoke('import_from_png', { path });
-
-            formula = importResults.formula;
-            size = Number(importResults.size);
-            maxIter = Number(importResults.maxIter);
-            center = importResults.centerStr;
-            scale = importResults.scaleStr;
         } catch (error) {
             console.error('Failed to import:', error);
             await message(error, { title: 'Failed to import png file', kind: 'error' });
             return;
         }
 
-        // tryの中でパラメータ類を更新すると、エラー時にcatchの中でエラー前の値に復元する必要があるため、
-        // 処理が成功した後でパラメータ類を更新する
-        elements.fexpr.value = formula;     state.prevFormula = formula;
-        elements.presetSize.value = size;
-        setSize(size);
-
-        syncMaxIterInputs(maxIter); updateMaxIter(maxIter); state.prevMaxIter = maxIter;
-        elements.center.textContent = center;
-        elements.scale.textContent = scale;
-
-        await updateTile(size, size);
+        await enqueueRender(() => importPng(path));
     })
 })
+
+async function importPng(path) {
+    let formula = "";
+    let size = 0;
+    let maxIter = 0;
+    let center = "";
+    let scale = "";
+
+    try {
+        let importResults = await invoke('import_from_png', { path });
+
+        formula = importResults.formula;
+        size = Number(importResults.size);
+        maxIter = Number(importResults.maxIter);
+        center = importResults.centerStr;
+        scale = importResults.scaleStr;
+    } catch (error) {
+        console.error('Failed to import:', error);
+        await message(error, { title: 'Failed to import png file', kind: 'error' });
+        return;
+    }
+
+    // tryの中でパラメータ類を更新すると、エラー時にcatchの中でエラー前の値に復元する必要があるため、
+    // 処理が成功した後でパラメータ類を更新する
+    elements.fexpr.value = formula;     state.prevFormula = formula;
+    elements.presetSize.value = size;
+    setSize(size);
+
+    syncMaxIterInputs(maxIter); updateMaxIter(maxIter); state.prevMaxIter = maxIter;
+    elements.center.textContent = center;
+    elements.scale.textContent = scale;
+
+    await updateTile(size, size);
+}
 
 window.addEventListener("DOMContentLoaded", initialize);
