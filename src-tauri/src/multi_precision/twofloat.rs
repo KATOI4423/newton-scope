@@ -49,23 +49,11 @@ impl F106 {
     pub fn is_sign_negative(&self) -> bool {
         self.inner.is_sign_negative()
     }
-    pub fn infinity() -> Self {
-        Self { inner: TwoFloat::infinity() }
-    }
     pub fn is_finite(&self) -> bool {
         self.inner.is_finite()
     }
-    pub fn floor(&self) -> Self {
-        self.inner.floor().into()
-    }
     pub fn new_add(lhs: f64, rhs: f64) -> Self {
         TwoFloat::new_add(lhs, rhs).into()
-    }
-    pub fn new_sub(lhs: f64, rhs: f64) -> Self {
-        TwoFloat::new_sub(lhs, rhs).into()
-    }
-    pub fn new_div(lhs: f64, rhs: f64) -> Self {
-        TwoFloat::new_div(lhs, rhs).into()
     }
 
     /// 上位・下位の f64 に丸めて変換する

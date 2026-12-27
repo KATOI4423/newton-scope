@@ -1,16 +1,16 @@
 //! gamma.rs
 //!
-//! 複素数引数のGamma関数
+//! f64 / F106 の、複素数引数の Gamma 関数と Digamma 関数
+//!
+//! 実軸の近くでは 1 / Γ(z) の Taylor 展開、それ以外では漸近展開を使う.
+//! どちらも、漸化式で展開を使える範囲に移してから計算する
 //! 参考： shikino, https://slpr.sakura.ne.jp/qp/
 
 #![allow(clippy::excessive_precision, reason = "係数や期待値を、文献や mpmath の出力の桁数のまま書くため")]
 
-use bitflags::bitflags;
-use formulac::core::Real;
 use num_complex::Complex;
 use num_traits::{
     One,
-    ToPrimitive,
     Zero,
 };
 use once_cell::sync::Lazy;
@@ -25,104 +25,405 @@ pub(crate) trait Gamma {
     fn gamma(&self) -> Self;
 }
 
-/// 引数の大きさに応じて使い分ける、Gamma 関数の計算方法
-trait GammaSeries {
-    fn gamma_by_taylor_expansion(&self) -> Self;
-    fn gamma_by_stirling_series(&self) -> Self;
+pub(crate) trait Digamma {
+    fn digamma(&self) -> Self;
 }
 
+/// 1 / Γ(1 + w) の Taylor 展開の係数
+///
+/// value = hi + lo (相対誤差 1e-32 以下)
+#[allow(clippy::approx_constant, reason = "上位・下位の組で1つの値を表すため")]
+const INV_GAMMA_COEF: [(f64, f64); 50] = [
+    (                     1.0,                      0.0),
+    (      0.5772156649015329,   -4.942915152430645e-18),
+    (     -0.6558780715202539,    2.137185197068536e-17),
+    (    -0.04200263503409524,   1.4920306285650505e-18),
+    (     0.16653861138229148,   1.0189144546842026e-17),
+    (    -0.04219773455554433,  -3.3579992682480134e-18),
+    (   -0.009621971527876973,   -5.300031368830263e-19),
+    (      0.0072189432466631,  -3.6006537063394283e-19),
+    (  -0.0011651675918590652,    5.659947853880981e-20),
+    ( -0.00021524167411495098,   2.3758686180729364e-21),
+    (   0.0001280502823881162,   -9.359124499198967e-21),
+    (  -2.013485478078824e-05,   3.0488773972037385e-23),
+    ( -1.2504934821426706e-06,    -2.66214092271898e-23),
+    (   1.133027231981696e-06,   -4.622235212104869e-23),
+    (  -2.056338416977607e-07,  -3.0061601618645134e-24),
+    (   6.116095104481416e-09,   -2.693458298171306e-25),
+    (   5.002007644469223e-09,   -1.538123614056751e-26),
+    (   -1.18127457048702e-09,  -1.0052356155716208e-25),
+    (  1.0434267116911005e-10,  -2.9298419956825035e-27),
+    (   7.782263439905071e-12,    4.397255556595848e-28),
+    (  -3.696805618642206e-12,   2.7050034921703885e-28),
+    (   5.100370287454476e-13,    2.253001461085878e-29),
+    ( -2.0583260535665066e-14,  -1.4747481491954336e-30),
+    (  -5.348122539423018e-15,  -1.6208384686356568e-31),
+    (  1.2267786282382608e-15,   -5.072915146023867e-32),
+    ( -1.1812593016974588e-16,    6.422257838149681e-33),
+    (  1.1866922547516004e-18,  -4.2037265494226014e-35),
+    (  1.4123806553180319e-18,   -7.576946701116294e-35),
+    (   -2.29874568443537e-19,   1.3335481917069145e-36),
+    (  1.7144063219273374e-20,    5.230715150426935e-38),
+    (   1.337351730493693e-22,   2.6434059649079228e-39),
+    ( -2.0542335517666728e-22,   3.6856892424568953e-39),
+    (      2.736030048608e-23,  -2.8599315416397774e-39),
+    ( -1.7323564459105165e-24,  -1.7540883508197598e-40),
+    ( -2.3606190244992872e-26,   -1.260225016995785e-42),
+    (  1.8649829417172943e-26,    8.774775617290965e-43),
+    ( -2.2180956242071973e-27,    6.809640315042753e-44),
+    (  1.2977819749479937e-28,   -3.325692466804093e-45),
+    (  1.1806974749665284e-30,   -4.184949275966516e-48),
+    (  -1.124584349277088e-30,    -2.01842815487355e-47),
+    (   1.277085175140866e-31,   1.0535632367878753e-47),
+    (  -7.391451169615141e-33,   1.8114253268366145e-49),
+    (  1.1347502575542158e-35,  -4.9791058715013306e-52),
+    (   4.639134641058722e-35,   2.6040634859975098e-52),
+    ( -5.3473368184391986e-36,  -2.3112956912714733e-52),
+    (  3.2079959236133524e-37,    2.002602532430018e-53),
+    ( -4.4458297365507567e-39,   -2.221752100199567e-55),
+    ( -1.3111745188819888e-39,     6.77884564695514e-56),
+    (   1.647033352543814e-40,   -3.070068892723406e-57),
+    ( -1.0562331785035812e-41,   -3.556473577901147e-58),
+];
 
-impl Gamma for Complex<f64> {
-    fn gamma(&self) -> Self {
-        let z = if self.re.is_sign_negative() { Self::ONE - self } else { *self };
-        const THRESHOLD_FOR_TAYLOR_EXPANSION_OF_INV_GAMMA: f64 = 1.45;
-        // 実部が大きい場合は、漸化式の反復回数が膨大になる(2^53 以上では終了しない)ので、Stirling 級数を使う
-        const MAX_RE_FOR_RECURRENCE: f64 = 9.0;
-        let result = if self.im.abs() < THRESHOLD_FOR_TAYLOR_EXPANSION_OF_INV_GAMMA && z.re < MAX_RE_FOR_RECURRENCE {
-            // w = z - floor(Re(z)) としてシフトするので、虚部の大きさだけを見る
-            z.gamma_by_taylor_expansion()
-        } else {
-            z.gamma_by_stirling_series()
-        };
+/// Bernoulli-related Stirling coefficients
+///
+/// B₂/(2·1),
+/// B₄/(4·3),
+/// ...
+const STIRLING_BERNOULLI: [(f64, f64); ASYMPTOTIC_COEFS] = [
+    (     0.08333333333333333,    4.625929269271485e-18),
+    (   -0.002777777777777778,   1.0601087908747154e-19),
+    (   0.0007936507936507937,    6.883823317368282e-22),
+    (  -0.0005952380952380953,     5.36938218754726e-20),
+    (   0.0008417508417508417,   3.6870174889237694e-20),
+    (  -0.0019175269175269176,   1.0675702776872475e-19),
+    (     0.00641025641025641,   2.2240044563805217e-19),
+    (   -0.029550653594771242,    4.861760957508855e-19),
+    (     0.17964437236883057,   -6.401600482710946e-19),
+    (     -1.3924322169059011,   1.5837056989230303e-17),
+    (      13.402864044168393,   -6.154114101993966e-16),
+    (     -156.84828462600203,    9.391823141715389e-15),
+    (      2193.1033333333335,  -1.3339255626002948e-13),
+    (      -36108.77125372499,    5.897583353514365e-13),
+    (        691472.268851313,      2.5585296305158e-11),
+    (     -15238221.539407415,    -8.76774522490625e-10),
+    (      382900751.39141417,  -2.4082684757733585e-08),
+    (     -10882266035.784391,    3.141830930219749e-07),
+];
 
-        if self.re.is_sign_negative() {
-            const PI: f64 = std::f64::consts::PI;
-            PI / (result * (PI * z).sin())
-        } else {
-            result
+/// ln(2π) / 2
+const HALF_LN_TAU: (f64, f64) = (0.9189385332046728, -3.8782941580672414e-17);
+
+/// 漸近展開の係数の数
+const ASYMPTOTIC_COEFS: usize = 18;
+
+/// 級数の係数表
+struct Coefs<T> {
+    /// 1 / Γ(1 + w) = Σ c_k w^k (k = 0, 1, ...) の c_k
+    inv_gamma: [T; 50],
+    /// その導関数の係数 (k + 1) c_(k+1)
+    inv_gamma_derivative: [T; 50],
+    /// B_2k / (2k (2k - 1)) (k = 1, 2, ...). B_2k はベルヌーイ数
+    stirling: [T; ASYMPTOTIC_COEFS],
+    /// B_2k / 2k (k = 1, 2, ...)
+    digamma: [T; ASYMPTOTIC_COEFS],
+}
+
+impl<T> Coefs<T> {
+    fn new(from_f106: impl Fn(F106) -> T) -> Self {
+        let inv_gamma = INV_GAMMA_COEF.map(|(hi, lo)| F106::new_add(hi, lo));
+        let stirling = STIRLING_BERNOULLI.map(|(hi, lo)| F106::new_add(hi, lo));
+        Self {
+            inv_gamma_derivative: std::array::from_fn(|k| {
+                from_f106(inv_gamma.get(k + 1).map_or(F106::zero(), |c| *c * F106::from_f64((k + 1) as f64)))
+            }),
+            digamma: std::array::from_fn(|k| from_f106(stirling[k] * F106::from_f64((2 * k + 1) as f64))),
+            inv_gamma: inv_gamma.map(&from_f106),
+            stirling: stirling.map(&from_f106),
         }
     }
 }
 
-impl GammaSeries for Complex<f64> {
-    fn gamma_by_taylor_expansion(&self) -> Self {
-        #[allow(clippy::approx_constant, reason = "係数表の値を文献の表記のまま並べるため")]
-        const COEF: [f64; 30] = [
-             1.0E0,                     0.57721566490153286E0,         -0.65587807152025388E0,
-            -0.42002635034095236E-1,    0.16653861138229149E0,         -0.42197734555544337E-1,
-            -0.96219715278769736E-2,    0.72189432466630995E-2,        -0.11651675918590651E-2,
-            -0.21524167411495097E-3,    0.12805028238811619E-3,        -0.20134854780788239E-4,
-            -0.12504934821426707E-5,    0.11330272319816959E-5,        -0.20563384169776071E-6,
-             0.61160951044814158E-8,    0.50020076444692229E-8,        -0.11812745704870201E-8,
-             0.10434267116911005E-9,    0.77822634399050713E-11,       -0.36968056186422057E-11,
-             0.51003702874544760E-12,  -0.20583260535665068E-13,       -0.53481225394230180E-14,
-             0.12267786282382608E-14,  -0.11812593016974588E-15,        0.11866922547516003E-17,
-             0.14123806553180318E-17,  -0.22987456844353702E-18,        0.17144063219273374E-19,
-        ];
+/// Gamma 関数と Digamma 関数を計算するために、精度ごとに決める値
+trait GammaReal: RealMath + Copy + 'static {
+    /// 漸近展開を使える |z| の下限
+    const MIN_NORM: f64;
 
-        let n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
-        let w = self - n;
-        // Γ(z) = (z-1)(z-2)...(z-n) Γ(w), 1/Γ(w) = w * r(w)
-        // z-n = w なので、n >= 1 の場合は約分して、zが整数(w = 0)のときの 0/0 を避ける
-        let mut s = Self::ONE;
-        let mut k = 1.0;
-        while k < n {
-            s *= self - k;
-            k += 1.0;
-        }
+    /// 漸近展開の項数. |z| >= MIN_NORM で、誤差が精度の限界より小さくなるように選ぶ
+    const ASYMPTOTIC_TERMS: usize;
 
-        // 経験則により展開に必要な項数を求める
-        let iter_max = if let Some(m) = (11.3 * w.norm() + 13.0).to_usize() {
-            std::cmp::min(COEF.len(), m)
-        } else {
-            COEF.len()
-        };
-        let mut r = Self::zero();
-        for coef in COEF[..iter_max].iter().rev() {
-            r = r * w + coef;
-        }
+    /// Taylor 展開の (|w|^2 の上限, 項数). 項数は偶数であること
+    const TAYLOR_TERMS: &'static [(f64, usize)];
 
-        if n >= 1.0 { s / r } else { s / (r * w) }
+    /// Taylor 展開を使う |Im(z)| の上限
+    const TAYLOR_MAX_IM: f64;
+
+    fn coefs() -> &'static Coefs<Self>;
+
+    /// self * a + b
+    fn mul_add(self, a: Self, b: Self) -> Self;
+}
+
+impl GammaReal for f64 {
+    const MIN_NORM: f64 = 7.2;
+    const ASYMPTOTIC_TERMS: usize = 10;
+    const TAYLOR_TERMS: &'static [(f64, usize)] = &[(0.18, 18), (1.18, 26), (3.2, 34), (6.5, 42)];
+    const TAYLOR_MAX_IM: f64 = 2.5;
+
+    fn coefs() -> &'static Coefs<Self> {
+        static COEFS: Lazy<Coefs<f64>> = Lazy::new(|| Coefs::new(F106::to_f64));
+        &COEFS
     }
 
-    fn gamma_by_stirling_series(&self) -> Self {
-        let mut s = Self::ONE;
-        let mut q = *self;
-        if self.abs().re < 9.0 {
-            for i in 0..8 {
-                s *= self + Self::from(i as f64);
+    fn mul_add(self, a: Self, b: Self) -> Self { f64::mul_add(self, a, b) }
+}
+
+impl GammaReal for F106 {
+    const MIN_NORM: f64 = 15.7;
+    const ASYMPTOTIC_TERMS: usize = 18;
+    const TAYLOR_TERMS: &'static [(f64, usize)] = &[(0.38, 34), (0.7, 38), (1.19, 42), (1.76, 46), (2.08, 50)];
+    const TAYLOR_MAX_IM: f64 = 1.35;
+
+    fn coefs() -> &'static Coefs<Self> {
+        static COEFS: Lazy<Coefs<F106>> = Lazy::new(|| Coefs::new(|c| c));
+        &COEFS
+    }
+
+    fn mul_add(self, a: Self, b: Self) -> Self { self * a + b }
+}
+
+/// 漸化式の代わりに相反公式を使う、実部の上限. 実部がこれより小さいと、漸化式の回数が多くなる
+const REFLECTION_MAX_RE: f64 = -20.0;
+
+/// Taylor 展開を使う |Re(z)| の上限
+const TAYLOR_MAX_RE: f64 = 20.0;
+
+/// 係数が実数の多項式 Σ c_k z^k を計算する. 係数の数は偶数であること
+///
+/// Horner 法では1項ごとに複素数の乗算が必要になる. 係数が実数なら、
+/// b_k = c_k + 2 Re(z) b_(k+1) - |z|^2 b_(k+2) という実数だけの漸化式で計算できる (Goertzel 法).
+/// さらに、偶数次と奇数次を z^2 の多項式に分けて、並列に計算する
+fn real_polynomial<T: GammaReal>(coefs: &[T], z: Complex<T>) -> Complex<T> {
+    let (coefs, _) = coefs.as_chunks::<2>();
+    let y = z * z;
+    let double_re = y.re + y.re;
+    let minus_norm = -(y.re * y.re + y.im * y.im);
+
+    let mut b1 = [T::zero(); 2];
+    let mut b2 = [T::zero(); 2];
+    for c in coefs[1..].iter().rev() {
+        let b0 = std::array::from_fn(|i| double_re.mul_add(b1[i], minus_norm.mul_add(b2[i], c[i])));
+        b2 = b1;
+        b1 = b0;
+    }
+    let [even, odd] = std::array::from_fn(|i| Complex::new(
+        y.re.mul_add(b1[i], minus_norm.mul_add(b2[i], coefs[0][i])),
+        y.im * b1[i],
+    ));
+    even + z * odd
+}
+
+/// Taylor 展開に必要な項数
+fn taylor_terms<T: GammaReal>(w: Complex<T>) -> usize {
+    let norm_sqr = w.re.to_f64().powi(2) + w.im.to_f64().powi(2);
+    T::TAYLOR_TERMS.iter()
+        .find(|(limit, _)| norm_sqr <= *limit)
+        .or(T::TAYLOR_TERMS.last())
+        .map_or(0, |(_, terms)| *terms)
+}
+
+/// z + x
+fn add_real<T: GammaReal>(z: Complex<T>, x: f64) -> Complex<T> {
+    Complex::new(z.re + T::from_f64(x), z.im)
+}
+
+/// 実部に最も近い整数 n と、 w = z - n を求める
+///
+/// 極の近くでは、z のまま計算すると丸め誤差が拡大されるので、誤差なしで求められる w を使う
+fn split_nearest_integer<T: GammaReal>(z: Complex<T>) -> (f64, Complex<T>) {
+    let n = z.re.to_f64().round();
+    (n, add_real(z, -n))
+}
+
+/// z, z + 1, ..., z + count - 1 を、和が等しい2つずつの組にする
+///
+/// (z + k)(z + count - 1 - k) = c^2 - h^2 (c は中央の値、 h は中央からの距離) となる.
+/// count が奇数の場合は、最後の1つを別に返す
+struct Pairs<T> {
+    center: Complex<T>,
+    center_sqr: Complex<T>,
+    count: u32,
+    last: Option<Complex<T>>,
+}
+
+impl<T: GammaReal> Pairs<T> {
+    fn new(z: Complex<T>, count: u32) -> Self {
+        let last = (count % 2 == 1).then(|| add_real(z, (count - 1) as f64));
+        let count = count / 2;
+        let center = add_real(z, count as f64 - 0.5);
+        Self { center, center_sqr: center * center, count, last }
+    }
+
+    /// 組ごとの積
+    fn products(&self) -> impl Iterator<Item = Complex<T>> {
+        (0..self.count).map(|k| {
+            let h = k as f64 + 0.5;
+            add_real(self.center_sqr, -h * h)
+        })
+    }
+}
+
+/// z (z + 1) ... (z + count - 1)
+fn rising_product<T: GammaReal>(z: Complex<T>, count: u32) -> Complex<T> {
+    let pairs = Pairs::new(z, count);
+    let first = pairs.last.unwrap_or(Complex::one());
+    pairs.products().fold(first, |product, pair| product * pair)
+}
+
+/// 1/z + 1/(z + 1) + ... + 1/(z + count - 1) を、(分子, 分母) で求める
+///
+/// 除算は遅いので、通分して最後の1回だけにする
+fn reciprocal_sum<T: GammaReal>(z: Complex<T>, count: u32) -> (Complex<T>, Complex<T>) {
+    let pairs = Pairs::new(z, count);
+    let (numerator, denominator) = pairs.products()
+        .fold((Complex::<T>::zero(), Complex::<T>::one()), |(n, d), pair| (n * pair + d, d * pair));
+    // 1/(c - h) + 1/(c + h) = 2c / (c^2 - h^2)
+    let numerator = numerator * (pairs.center + pairs.center);
+    match pairs.last {
+        Some(last) => (numerator * last + denominator, denominator * last),
+        None => (numerator, denominator),
+    }
+}
+
+/// 漸化式を使わずに、漸近展開を使えるかどうか
+///
+/// 誤差は負の実軸に近いほど大きくなるので、左半平面では虚部だけで判定する
+fn is_asymptotic<T: GammaReal>(re: f64, im: f64) -> bool {
+    im.abs() >= T::MIN_NORM || (re >= 0.0 && re * re + im * im >= T::MIN_NORM * T::MIN_NORM)
+}
+
+/// 漸近展開を使えるようにするために、z に 1 を足す回数
+fn shift_count<T: GammaReal>(re: f64, im: f64) -> u32 {
+    let min_re = (T::MIN_NORM * T::MIN_NORM - im * im).max(0.0).sqrt();
+    // NaN の場合は 0 になる
+    (min_re - re).ceil().max(0.0) as u32
+}
+
+/// ln Γ(z) = (z - 1/2) ln z - z + ln(2π) / 2 + Σ B_2k / (2k (2k - 1) z^(2k - 1))
+fn ln_gamma<T: GammaReal>(z: Complex<T>) -> Complex<T> {
+    let z_inv = Complex::<T>::one() / z;
+    let series = real_polynomial(&T::coefs().stirling[..T::ASYMPTOTIC_TERMS], z_inv * z_inv) * z_inv;
+    let half_ln_tau = T::from_f64(HALF_LN_TAU.0) + T::from_f64(HALF_LN_TAU.1);
+    add_real(z, -0.5) * ComplexMath::ln(z) - z + series + half_ln_tau
+}
+
+fn gamma<T: GammaReal>(z: Complex<T>) -> Complex<T> {
+    let (re, im) = (z.re.to_f64(), z.im.to_f64());
+
+    if im.abs() <= T::TAYLOR_MAX_IM && re.abs() <= TAYLOR_MAX_RE {
+        let (n, w) = split_nearest_integer(z);
+        let inv_gamma = real_polynomial(&T::coefs().inv_gamma[..taylor_terms(w)], w);
+        return if n >= 1.0 {
+            // Γ(w + n) = (w + 1) ... (w + n - 1) Γ(w + 1)
+            rising_product(add_real(w, 1.0), n as u32 - 1) / inv_gamma
+        } else if w.is_zero() {
+            Complex::new(T::one() / T::zero(), T::zero())
+        } else {
+            // Γ(w + n) = Γ(w + 1) / {w (w - 1) ... (w + n)}
+            Complex::<T>::one() / (inv_gamma * w * rising_product(add_real(w, n), -n as u32))
+        };
+    }
+
+    if is_asymptotic::<T>(re, im) {
+        return ComplexMath::exp(ln_gamma(z));
+    }
+
+    if re < REFLECTION_MAX_RE {
+        // Γ(z) = π / (sin(πz) Γ(1 - z)), sin(πz) = (-1)^n sin(πw)
+        let (n, w) = split_nearest_integer(z);
+        if w.is_zero() {
+            return Complex::new(T::one() / T::zero(), T::zero());
+        }
+        let is_odd = (n * 0.5).fract() != 0.0;
+        let sin = ComplexMath::sin(w * if is_odd { -T::pi() } else { T::pi() });
+        // Γ(1 - z) がオーバーフローしても 0 になるように、逆数を直接求める
+        return ComplexMath::exp(-ln_gamma(add_real(-z, 1.0))) * T::pi() / sin;
+    }
+
+    let count = shift_count::<T>(re, im);
+    ComplexMath::exp(ln_gamma(add_real(z, count as f64))) / rising_product(z, count)
+}
+
+/// ψ(z) = ln z - 1 / 2z - Σ B_2k / (2k z^2k)
+fn asymptotic_digamma<T: GammaReal>(z: Complex<T>) -> Complex<T> {
+    let z_inv = Complex::<T>::one() / z;
+    let z2_inv = z_inv * z_inv;
+    let series = real_polynomial(&T::coefs().digamma[..T::ASYMPTOTIC_TERMS], z2_inv) * z2_inv;
+    ComplexMath::ln(z) - z_inv * T::from_f64(0.5) - series
+}
+
+fn digamma<T: GammaReal>(z: Complex<T>) -> Complex<T> {
+    let (re, im) = (z.re.to_f64(), z.im.to_f64());
+
+    if im.abs() <= T::TAYLOR_MAX_IM && re.abs() <= TAYLOR_MAX_RE {
+        // ψ(w + 1) = -r'(w) / r(w), r(w) = 1 / Γ(w + 1)
+        let (n, w) = split_nearest_integer(z);
+        let coefs = T::coefs();
+        // 導関数は収束が遅いので、項数を増やす
+        let terms = taylor_terms(w);
+        let derivative_terms = (terms + 4).min(coefs.inv_gamma_derivative.len());
+        let numerator = real_polynomial(&coefs.inv_gamma_derivative[..derivative_terms], w);
+        let denominator = real_polynomial(&coefs.inv_gamma[..terms], w);
+        return if n >= 1.0 {
+            // ψ(w + n) = ψ(w + 1) + 1/(w + 1) + ... + 1/(w + n - 1)
+            let (sum, product) = reciprocal_sum(add_real(w, 1.0), n as u32 - 1);
+            (sum * denominator - numerator * product) / (denominator * product)
+        } else {
+            // ψ(w + n) = ψ(w + 1) - 1/w - 1/(w - 1) - ... - 1/(w + n)
+            let (sum, product) = reciprocal_sum(add_real(w, n), -n as u32);
+            let (sum, product) = (sum * w + product, product * w);
+            -(sum * denominator + numerator * product) / (denominator * product)
+        };
+    }
+
+    if is_asymptotic::<T>(re, im) {
+        return asymptotic_digamma(z);
+    }
+
+    if re < REFLECTION_MAX_RE {
+        // ψ(z) = ψ(1 - z) - π cot(πz)
+        let (_, w) = split_nearest_integer(z);
+        let (sin, cos) = ComplexMath::sin_cos(w * T::pi());
+        return asymptotic_digamma(add_real(-z, 1.0)) - cos * T::pi() / sin;
+    }
+
+    let count = shift_count::<T>(re, im);
+    let (sum, product) = reciprocal_sum(z, count);
+    asymptotic_digamma(add_real(z, count as f64)) - sum / product
+}
+
+macro_rules! impl_gamma {
+    ($($t:ty),*) => {
+        $(
+            impl Gamma for Complex<$t> {
+                fn gamma(&self) -> Self { gamma(*self) }
             }
-            s = s.inv();
-            q += 8.0;
-        }
 
-        const BERNOULLI: [f64; 8] = [
-             0.83333333333333333E-1,   -0.27777777777777778E-2,         0.79365079365079365E-3,
-            -0.59523809523809524E-3,    0.84175084175084175E-3,        -0.19175269175269175E-2,
-             0.64102564102564103E-2,   -0.29550653594771242E-1
-        ];
+            impl Digamma for Complex<$t> {
+                fn digamma(&self) -> Self { digamma(*self) }
+            }
+        )*
+    };
+}
+impl_gamma!(f64, F106);
 
-        let q1 = q.inv();
-        let q2 = q1 * q1;
+impl Gamma for ComplexF106 {
+    fn gamma(&self) -> Self { Self(self.0.gamma()) }
+}
 
-        let mut r = Self::zero();
-        for bernoulli in BERNOULLI[..BERNOULLI.len()].iter().rev() {
-            r = r * q2 + bernoulli;
-        }
-
-        const LN2PI2: f64 = 0.91893853320467274;
-        s * ((q - 0.5) * q.ln() - q + LN2PI2 + r * q1).exp()
-    }
+impl Digamma for ComplexF106 {
+    fn digamma(&self) -> Self { Self(self.0.digamma()) }
 }
 
 #[cfg(test)]
@@ -301,221 +602,10 @@ mod gamma_tests {
     }
 }
 
-fn gamma_integer(x: &F106) -> F106 {
-    let one = F106::one();
-    let mut s = one;
-    let mut x = *x;
-    while x > F106::one() {
-        x -= one;
-        s *= x;
-    }
-    s
-}
-
-/// inverse-gamma Taylor expansion coefficients
-///
-/// value = hi + lo (相対誤差 1e-32 以下)
-fn inv_gamma_coef() -> &'static [F106; 50] {
-    #[allow(clippy::approx_constant, reason = "上位・下位の組で1つの値を表すため")]
-    const INV_GAMMA_COEF: [(f64, f64); 50] = [
-        (                     1.0,                      0.0),
-        (      0.5772156649015329,   -4.942915152430645e-18),
-        (     -0.6558780715202539,    2.137185197068536e-17),
-        (    -0.04200263503409524,   1.4920306285650505e-18),
-        (     0.16653861138229148,   1.0189144546842026e-17),
-        (    -0.04219773455554433,  -3.3579992682480134e-18),
-        (   -0.009621971527876973,   -5.300031368830263e-19),
-        (      0.0072189432466631,  -3.6006537063394283e-19),
-        (  -0.0011651675918590652,    5.659947853880981e-20),
-        ( -0.00021524167411495098,   2.3758686180729364e-21),
-        (   0.0001280502823881162,   -9.359124499198967e-21),
-        (  -2.013485478078824e-05,   3.0488773972037385e-23),
-        ( -1.2504934821426706e-06,    -2.66214092271898e-23),
-        (   1.133027231981696e-06,   -4.622235212104869e-23),
-        (  -2.056338416977607e-07,  -3.0061601618645134e-24),
-        (   6.116095104481416e-09,   -2.693458298171306e-25),
-        (   5.002007644469223e-09,   -1.538123614056751e-26),
-        (   -1.18127457048702e-09,  -1.0052356155716208e-25),
-        (  1.0434267116911005e-10,  -2.9298419956825035e-27),
-        (   7.782263439905071e-12,    4.397255556595848e-28),
-        (  -3.696805618642206e-12,   2.7050034921703885e-28),
-        (   5.100370287454476e-13,    2.253001461085878e-29),
-        ( -2.0583260535665066e-14,  -1.4747481491954336e-30),
-        (  -5.348122539423018e-15,  -1.6208384686356568e-31),
-        (  1.2267786282382608e-15,   -5.072915146023867e-32),
-        ( -1.1812593016974588e-16,    6.422257838149681e-33),
-        (  1.1866922547516004e-18,  -4.2037265494226014e-35),
-        (  1.4123806553180319e-18,   -7.576946701116294e-35),
-        (   -2.29874568443537e-19,   1.3335481917069145e-36),
-        (  1.7144063219273374e-20,    5.230715150426935e-38),
-        (   1.337351730493693e-22,   2.6434059649079228e-39),
-        ( -2.0542335517666728e-22,   3.6856892424568953e-39),
-        (      2.736030048608e-23,  -2.8599315416397774e-39),
-        ( -1.7323564459105165e-24,  -1.7540883508197598e-40),
-        ( -2.3606190244992872e-26,   -1.260225016995785e-42),
-        (  1.8649829417172943e-26,    8.774775617290965e-43),
-        ( -2.2180956242071973e-27,    6.809640315042753e-44),
-        (  1.2977819749479937e-28,   -3.325692466804093e-45),
-        (  1.1806974749665284e-30,   -4.184949275966516e-48),
-        (  -1.124584349277088e-30,    -2.01842815487355e-47),
-        (   1.277085175140866e-31,   1.0535632367878753e-47),
-        (  -7.391451169615141e-33,   1.8114253268366145e-49),
-        (  1.1347502575542158e-35,  -4.9791058715013306e-52),
-        (   4.639134641058722e-35,   2.6040634859975098e-52),
-        ( -5.3473368184391986e-36,  -2.3112956912714733e-52),
-        (  3.2079959236133524e-37,    2.002602532430018e-53),
-        ( -4.4458297365507567e-39,   -2.221752100199567e-55),
-        ( -1.3111745188819888e-39,     6.77884564695514e-56),
-        (   1.647033352543814e-40,   -3.070068892723406e-57),
-        ( -1.0562331785035812e-41,   -3.556473577901147e-58),
-    ];
-    static RETVAL: Lazy<[F106; 50]> = Lazy::new(
-        || INV_GAMMA_COEF.map(|(hi, lo)| F106::new_add(hi, lo))
-    );
-
-    &RETVAL
-}
-
-
-/// Bernoulli-related Stirling coefficients
-///
-/// B₂/(2·1),
-/// B₄/(4·3),
-/// ...
-fn stirling_bernoulli() -> &'static [F106; 20] {
-    const STIRLING_BERNOULLI: [(f64, f64); 20] = [
-        (     0.08333333333333333,    4.625929269271485e-18),
-        (   -0.002777777777777778,   1.0601087908747154e-19),
-        (   0.0007936507936507937,    6.883823317368282e-22),
-        (  -0.0005952380952380953,     5.36938218754726e-20),
-        (   0.0008417508417508417,   3.6870174889237694e-20),
-        (  -0.0019175269175269176,   1.0675702776872475e-19),
-        (     0.00641025641025641,   2.2240044563805217e-19),
-        (   -0.029550653594771242,    4.861760957508855e-19),
-        (     0.17964437236883057,   -6.401600482710946e-19),
-        (     -1.3924322169059011,   1.5837056989230303e-17),
-        (      13.402864044168393,   -6.154114101993966e-16),
-        (     -156.84828462600203,    9.391823141715389e-15),
-        (      2193.1033333333335,  -1.3339255626002948e-13),
-        (      -36108.77125372499,    5.897583353514365e-13),
-        (        691472.268851313,      2.5585296305158e-11),
-        (     -15238221.539407415,    -8.76774522490625e-10),
-        (      382900751.39141417,  -2.4082684757733585e-08),
-        (     -10882266035.784391,    3.141830930219749e-07),
-        (      347320283765.00226,   -6.048528997747748e-06),
-        (     -12369602142269.275,    0.0009363732896507286),
-    ];
-
-    static RETVAL: Lazy<[F106; 20]> = Lazy::new(
-        || STIRLING_BERNOULLI.map(|(hi, lo)| F106::new_add(hi, lo))
-    );
-
-    &RETVAL
-}
-
-impl Gamma for Complex<F106> {
-    fn gamma(&self) -> Self {
-        if self.im.is_zero() && self.re.fract().is_zero() {
-            if self.re <= F106::zero() {
-                return Complex::new(F106::infinity(), F106::zero());
-            }
-
-            // 計算結果が巨大数となりオーバーフローするので、整数で計算する範囲を制限する
-            if self.re <= F106::from_f64(50.0) {
-                return Complex::from(gamma_integer(&self.re));
-            }
-        }
-
-        let z = if self.re.is_sign_negative() { Self::from(F106::one()) - self } else { *self };
-        let threshold_for_taylor_expansion_of_inv_gamma = F106::from_f64(1.35);
-        // 実部が大きい場合は、漸化式の反復回数が膨大になる(2^106 以上では終了しない)ので、Stirling 級数を使う
-        let max_re_for_recurrence = F106::from_f64(18.0);
-        let result = if self.im.abs() < threshold_for_taylor_expansion_of_inv_gamma && z.re < max_re_for_recurrence {
-            // w = z - floor(Re(z)) としてシフトするので、虚部の大きさだけを見る
-            z.gamma_by_taylor_expansion()
-        } else {
-            z.gamma_by_stirling_series()
-        };
-
-        if self.re.is_sign_negative() {
-            let pi = Complex::from(F106::pi());
-            pi / (result * (pi * z).sin())
-        } else {
-            result
-        }
-    }
-}
-
-impl GammaSeries for Complex<F106> {
-    fn gamma_by_taylor_expansion(&self) -> Self {
-        let coef = inv_gamma_coef();
-
-        let n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
-        let w = self - n;
-        // Complex<f64> の実装と同様に、z-n = w を約分する
-        let mut s = Self::one();
-        let mut k = F106::one();
-        while k < n {
-            s *= self - k;
-            k += F106::one();
-        }
-
-        // 経験則により展開に必要な項数を求める
-        let abs_w = w.abs().re;
-        let m = if abs_w < F106::from_f64(0.42) {
-            (F106::from_f64(35.0) * abs_w + F106::from_f64(20.0) + F106::one()).floor()
-        } else {
-            (F106::from_f64(15.5) * abs_w + F106::from_f64(28.2) + F106::one()).floor()
-        };
-        let iter_max = if m > F106::from_f64(50.0) {
-            50
-        } else {
-            m.to_i32() as usize
-        };
-
-        let mut r = Self::zero();
-        for c in coef[..iter_max].iter().rev() {
-            r = r * w + c;
-        }
-
-        if n >= F106::one() { s / r } else { s / (r * w) }
-    }
-
-    fn gamma_by_stirling_series(&self) -> Self {
-        let mut s = Self::one();
-        let mut q = *self;
-        if self.abs().re < F106::from_f64(18.0) {
-            for i in 0..17 {
-                s *= self + Self::from(F106::from_f64(i as f64));
-            }
-            s = s.inv();
-            q += F106::from_f64(17.0);
-        }
-
-        let bernoulli = stirling_bernoulli();
-
-        let q1 = q.inv();
-        let q2 = q1 * q1;
-
-        let mut r = Self::zero();
-        for b in bernoulli[..bernoulli.len()].iter().rev() {
-            r = r * q2 + b;
-        }
-
-        let ln2pi2 = F106::new_add(0.9189385332046728, -3.8782941580672414e-17);
-        s * ((q - F106::from_f64(0.5)) * q.ln() - q + ln2pi2 + r * q1).exp()
-    }
-}
-
-impl Gamma for ComplexF106 {
-    fn gamma(&self) -> Self {
-        Self(self.0.gamma())
-    }
-}
-
 #[cfg(test)]
 mod gamma_dd_tests {
     use super::*;
+    use formulac::core::Real;
     use num_complex::Complex;
 
     fn f(x: f64) -> F106 {
@@ -790,99 +880,6 @@ mod gamma_dd_tests {
     }
 }
 
-bitflags! {
-    /// Digamma関数計算時の処理分岐フラグ
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    struct DiggammaFlag: u8 {
-        const RECURRENCE = 0b01;
-        const REFLECTION = 0b10;
-    }
-}
-
-pub(crate) trait Digamma {
-    fn digamma(&self) -> Self;
-}
-
-/// cot(z)
-///
-/// 虚部が大きい場合は sin と cos がオーバーフローするので、極限値 ∓i を返す
-fn cot<T: RealMath>(z: Complex<T>) -> Complex<T> {
-    // exp(-2 * 40) ~ 1e-35 なので、F106 でも極限値との差は無視できる
-    const IM_LIMIT: f64 = 40.0;
-    if z.im > T::from_f64(IM_LIMIT) {
-        return Complex::new(T::zero(), -T::one());
-    } else if z.im < T::from_f64(-IM_LIMIT) {
-        return Complex::new(T::zero(), T::one());
-    }
-
-    let (sin, cos) = ComplexMath::sin_cos(z);
-    cos / sin
-}
-
-impl Digamma for Complex<f64> {
-    fn digamma(&self) -> Self {
-        const ASYMPTOTIC_THRESHOLD: f64 = 10.0;
-        let (mut w, flag) = if self.re >= ASYMPTOTIC_THRESHOLD {
-            (*self, DiggammaFlag::empty())
-        } else if self.re >= 0.5 {
-            // Re(z) = 1 の左側で相反公式を使うと、 ψ(1-z) と cot(πz) の極が打ち消し合って桁落ちするので、漸化式を使う
-            (self + ASYMPTOTIC_THRESHOLD, DiggammaFlag::RECURRENCE)
-        } else if self.re >= -(ASYMPTOTIC_THRESHOLD - 1.0) {
-            (1.0 - self + ASYMPTOTIC_THRESHOLD, DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION)
-        } else {
-            (1.0 - self, DiggammaFlag::REFLECTION)
-        };
-
-        // 漸近展開
-        let mut s = w.ln() - 0.5 / w;
-        let mut wpow = Complex::ONE;
-        let w2 = w * w;
-        const NMAX: usize = 100;
-        const EPSILON: f64 = 1.0e-13;
-        const BERNOULLI: [f64; 101] = [ 1.0, -0.5,
-            0.16666666666666667,    0.0,   -0.033333333333333333,   0.0,    0.023809523809523810,   0.0,
-           -0.033333333333333333,   0.0,    0.075757575757575758,   0.0,   -0.25311355311355311,    0.0,
-            1.1666666666666667,     0.0,   -7.0921568627450980,     0.0,    54.971177944862155,     0.0,
-           -529.12424242424242,     0.0,    6192.1231884057971,     0.0,   -86580.253113553114,     0.0,
-            1.4255171666666667e6,   0.0,   -2.7298231067816092e7,   0.0,    6.0158087390064237e8,   0.0,
-           -1.5116315767092157e10,  0.0,    4.2961464306116667e11,  0.0,   -1.3711655205088333e13,  0.0,
-            4.8833231897359317e14,  0.0,   -1.9296579341940068e16,  0.0,    8.4169304757368262e17,  0.0,
-           -4.0338071854059455e19,  0.0,    2.1150748638081992e21,  0.0,   -1.2086626522296526e23,  0.0,
-            7.5008667460769644e24,  0.0,   -5.0387781014810689e26,  0.0,    3.6528776484818123e28,  0.0,
-           -2.8498769302450882e30,  0.0,    2.3865427499683628e32,  0.0,   -2.1399949257225334e34,  0.0,
-            2.0500975723478098e36,  0.0,   -2.0938005911346378e38,  0.0,    2.2752696488463516e40,  0.0,
-           -2.6257710286239576e42,  0.0,    3.2125082102718033e44,  0.0,   -4.1598278166794711e46,  0.0,
-            5.6920695482035280e48,  0.0,   -8.2183629419784576e50,  0.0,    1.2502904327166993e53,  0.0,
-           -2.0015583233248370e55,  0.0,    3.3674982915364374e57,  0.0,   -5.9470970503135448e59,  0.0,
-            1.1011910323627978e62,  0.0,   -2.1355259545253501e64,  0.0,    4.3328896986641192e66,  0.0,
-           -9.1885528241669328e68,  0.0,    2.0346896776329074e71,  0.0,   -4.7003833958035731e73,  0.0,
-            1.1318043445484249e76,  0.0,   -2.8382249570693707e78,
-        ];
-        for n in (2..=NMAX).step_by(2) {
-            wpow *= w2;
-            let ds = BERNOULLI[n] / (n as f64 * wpow);
-            s -= ds;
-            if ds.abs().re / s.abs().re < EPSILON {
-                break;
-            }
-        }
-
-        if flag.contains(DiggammaFlag::RECURRENCE) {
-            // 漸化式での展開
-            for _ in 0..ASYMPTOTIC_THRESHOLD as i32 {
-                s += (1.0 - w).inv();
-                w -= Complex::ONE;
-            }
-        }
-        if flag.contains(DiggammaFlag::REFLECTION) {
-            // 相反公式
-            s -= std::f64::consts::PI * cot(std::f64::consts::PI * self);
-        }
-
-        s
-    }
-}
-
 #[cfg(test)]
 mod digamma_tests {
     use super::*;
@@ -1030,123 +1027,13 @@ mod digamma_tests {
     }
 }
 
-const DIGAMMA_BERNOULLI: [(f64, f64); 101] = [
-    (                     1.0,                      0.0), (                    -0.5,                      0.0),
-    (     0.16666666666666666,     9.25185853854297e-18), (0.0, 0.0),
-    (    -0.03333333333333333,   -4.625929269271486e-19), (0.0, 0.0),
-    (    0.023809523809523808,     1.32169407693471e-18), (0.0, 0.0),
-    (    -0.03333333333333333,   -4.625929269271486e-19), (0.0, 0.0),
-    (     0.07575757575757576,    -2.10269512239613e-18), (0.0, 0.0),
-    (     -0.2531135531135531,  -1.1061562736192037e-17), (0.0, 0.0),
-    (      1.1666666666666667,   -7.401486830834377e-17), (0.0, 0.0),
-    (      -7.092156862745098,   -3.274069468698501e-16), (0.0, 0.0),
-    (      54.971177944862156,  -1.9588897477095493e-16), (0.0, 0.0),
-    (      -529.1242424242424,    6.890111377067638e-16), (0.0, 0.0),
-    (       6192.123188405797,    9.226757844073186e-14), (0.0, 0.0),
-    (      -86580.25311355312,   3.5926706461242705e-12), (0.0, 0.0),
-    (      1425517.1666666667,   -7.761021455128987e-11), (0.0, 0.0),
-    (     -27298231.067816094,    1.610010519795034e-09), (0.0, 0.0),
-    (       601580873.9006424,  -2.6635227381825164e-08), (0.0, 0.0),
-    (     -15116315767.092157,    5.011465035232843e-07), (0.0, 0.0),
-    (       429614643061.1667,  -2.0345052083333332e-05), (0.0, 0.0),
-    (     -13711655205088.332,   -0.0007409090879485616), (0.0, 0.0),
-    (       488332318973593.2,    -0.020833333333333332), (0.0, 0.0),
-    ( -1.9296579341940068e+16,     -0.14863266814486326), (0.0, 0.0),
-    (   8.416930475736826e+17,       55.000553709856035), (0.0, 0.0),
-    ( -4.0338071854059454e+19,       -949.0768115942029), (0.0, 0.0),
-    (  2.1150748638081993e+21,      -101647.85460992908), (0.0, 0.0),
-    ( -1.2086626522296526e+23,       2678676.6880629174), (0.0, 0.0),
-    (   7.500866746076964e+24,       200814120.07575756), (0.0, 0.0),
-    (  -5.038778101481069e+26,       -6426303095.052201), (0.0, 0.0),
-    (  3.6528776484818122e+28,       1059544567930.9712), (0.0, 0.0),
-    (  -2.849876930245088e+30,       13495687303844.932), (0.0, 0.0),
-    (  2.3865427499683627e+32,       1966830746857344.2), (0.0, 0.0),
-    ( -2.1399949257225335e+34,   1.1936757789605181e+18), (0.0, 0.0),
-    (  2.0500975723478097e+36,   1.7982331506232715e+19), (0.0, 0.0),
-    (  -2.093800591134638e+38,    8.921695562739829e+21), (0.0, 0.0),
-    (  2.2752696488463515e+40,    6.967910420880353e+23), (0.0, 0.0),
-    ( -2.6257710286239577e+42,   1.1599947627916584e+26), (0.0, 0.0),
-    (   3.212508210271803e+44,    7.753612571252424e+27), (0.0, 0.0),
-    (  -4.159827816679471e+46,   1.0642832018302506e+30), (0.0, 0.0),
-    (   5.692069548203528e+48,  -3.1496744483983085e+32), (0.0, 0.0),
-    (  -8.218362941978458e+50,    1.972697016250366e+34), (0.0, 0.0),
-    (  1.2502904327166994e+53,   -9.874858173094332e+36), (0.0, 0.0),
-    (  -2.001558323324837e+55,  -2.2313276083262987e+38), (0.0, 0.0),
-    (  3.3674982915364376e+57,  -1.3228407897308492e+41), (0.0, 0.0),
-    (  -5.947097050313545e+59,    2.486314552961313e+43), (0.0, 0.0),
-    (  1.1011910323627977e+62,    7.980022330933811e+45), (0.0, 0.0),
-    ( -2.1355259545253502e+64,    8.901783616732954e+47), (0.0, 0.0),
-    (  4.3328896986641194e+66,  -1.4270949710871423e+50), (0.0, 0.0),
-    (  -9.188552824166933e+68,    3.584452835338243e+52), (0.0, 0.0),
-    (  2.0346896776329074e+71,    7.858215780744203e+54), (0.0, 0.0),
-    (  -4.700383395803573e+73,   -9.209002815190575e+56), (0.0, 0.0),
-    (   1.131804344548425e+76,  -1.4005063105592615e+59), (0.0, 0.0),
-    ( -2.8382249570693707e+78,    3.947992686545943e+61),
-];
-
-impl Digamma for Complex<F106> {
-    fn digamma(&self) -> Self {
-        // |w| >= 20 なら、漸近展開は20項程度で 1e-32 以下に収束する
-        const ASYMPTOTIC_THRESHOLD: f64 = 20.0;
-        let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
-        let (mut w, flag) = if self.re >= asymptotic_threshold {
-            (*self, DiggammaFlag::empty())
-        } else if self.re >= F106::from_f64(0.5) {
-            // Re(z) = 1 の左側で相反公式を使うと、 ψ(1-z) と cot(πz) の極が打ち消し合って桁落ちするので、漸化式を使う
-            (self + Self::from(asymptotic_threshold), DiggammaFlag::RECURRENCE)
-        } else if self.re >= -F106::new_sub(ASYMPTOTIC_THRESHOLD, 1.0) {
-            (Self::from(F106::new_add(ASYMPTOTIC_THRESHOLD, 1.0)) - self, DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION)
-        } else {
-            (Self::one() - self, DiggammaFlag::REFLECTION)
-        };
-
-        // 漸近展開
-        let mut s = w.ln() - Self::from(F106::new_div(1.0, 2.0)) / w;
-        let mut wpow = Self::one();
-        let w2 = w * w;
-        const NMAX: usize = 100;
-        let epsilon = F106::from_f64(1.0e-30);
-
-        for n in (2..=NMAX).step_by(2) {
-            wpow *= w2;
-            let (hi, lo) = DIGAMMA_BERNOULLI[n];
-            let ds = Self::from(F106::new_add(hi, lo)) / (wpow * F106::from_f64(n as f64));
-            s -= ds;
-            if ds.abs().re / s.abs().re < epsilon {
-                break;
-            }
-        }
-
-        if flag.contains(DiggammaFlag::RECURRENCE) {
-            // 漸化式での展開
-            for _ in 0..asymptotic_threshold.to_i32() {
-                s += (Self::one() - w).inv();
-                w -= Self::one();
-            }
-        }
-        if flag.contains(DiggammaFlag::REFLECTION) {
-            // 相反公式
-            let pi = Self::from(F106::pi());
-            s -= pi * cot(pi * self);
-        }
-
-        s
-    }
-}
-
-impl Digamma for ComplexF106 {
-    fn digamma(&self) -> Self {
-        Self(self.0.digamma())
-    }
-}
-
 #[cfg(test)]
 mod digamma_f106_tests {
     use std::str::FromStr;
     use crate::multi_precision::twofloat::F106;
-    use crate::multi_precision::MD;
 
     use super::*;
+    use formulac::core::Real;
     use num_complex::Complex;
 
     const EPSILON: f64 = 1e-13;
@@ -1177,498 +1064,6 @@ mod digamma_f106_tests {
             expected.im,
             im_err,
             eps,
-        );
-    }
-
-    fn f106_to_md_complex(
-        z: Complex<F106>,
-    ) -> (MD<128>, MD<128>) {
-        (z.re.to_md128(), z.im.to_md128())
-    }
-
-    // ------------------------------------------------------------
-    // F106 vs MD<128> diagnostic for digamma intermediate values
-    // ------------------------------------------------------------
-
-    #[derive(Debug)]
-    struct DigammaTracePoint {
-        name: String,
-        re: MD<128>,
-        im: MD<128>,
-    }
-
-    fn record_f106(
-        trace: &mut Vec<DigammaTracePoint>,
-        name: impl Into<String>,
-        z: &Complex<F106>,
-    ) {
-        trace.push(DigammaTracePoint {
-            name: name.into(),
-            re: z.re.to_md128(),
-            im: z.im.to_md128(),
-        });
-    }
-
-    fn record_md128(
-        trace: &mut Vec<DigammaTracePoint>,
-        name: impl Into<String>,
-        z: &Complex<MD<128>>,
-    ) {
-        trace.push(DigammaTracePoint {
-            name: name.into(),
-            re: z.re.clone(),
-            im: z.im.clone(),
-        });
-    }
-
-    fn md_scalar(v: MD<128>) -> Complex<MD<128>> {
-        Complex::from(v)
-    }
-
-    fn to_md_complex(z: Complex<F106>) -> Complex<MD<128>> {
-        let (re, im) = f106_to_md_complex(z);
-        Complex::new(re, im)
-    }
-
-    fn trace_digamma_f106(
-        z: &Complex<F106>,
-        prefix: &str,
-        trace: &mut Vec<DigammaTracePoint>,
-    ) -> Complex<F106> {
-        record_f106(trace, format!("{prefix}.input"), z);
-
-        const ASYMPTOTIC_THRESHOLD: f64 = 20.0;
-        let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
-        let (mut w, flag) = if z.re >= asymptotic_threshold {
-            (*z, DiggammaFlag::empty())
-        } else if z.re >= F106::from_f64(0.5) {
-            (z + Complex::from(asymptotic_threshold), DiggammaFlag::RECURRENCE)
-        } else if z.re >= -F106::new_sub(ASYMPTOTIC_THRESHOLD, 1.0) {
-            (
-                Complex::from(F106::new_add(ASYMPTOTIC_THRESHOLD, 1.0)) - z,
-                DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION,
-            )
-        } else {
-            (Complex::<F106>::one() - z, DiggammaFlag::REFLECTION)
-        };
-        record_f106(trace, format!("{prefix}.w_initial"), &w);
-
-        let log_w = w.ln();
-        let half_over_w = Complex::from(F106::new_div(1.0, 2.0)) / w;
-        let mut s = log_w - half_over_w;
-        record_f106(trace, format!("{prefix}.log_w"), &log_w);
-        record_f106(trace, format!("{prefix}.half_over_w"), &half_over_w);
-        record_f106(trace, format!("{prefix}.asymptotic_sum_initial"), &s);
-
-        let mut wpow = Complex::one();
-        let w2 = w * w;
-        record_f106(trace, format!("{prefix}.w_squared"), &w2);
-
-        const NMAX: usize = 100;
-        let epsilon = F106::from_f64(1.0e-30);
-        let bernoulli = DIGAMMA_BERNOULLI.map(|(hi, lo)| {
-            Complex::from(F106::new_add(hi, lo))
-        });
-
-        for n in (2..=NMAX).step_by(2) {
-            wpow *= w2;
-            let denominator = Complex::from(F106::from_f64(n as f64)) * wpow;
-            let ds = bernoulli[n] / denominator;
-            s -= ds;
-
-            let stage = format!("{prefix}.asym_n{n:03}");
-            record_f106(trace, format!("{stage}.bernoulli"), &bernoulli[n]);
-            record_f106(trace, format!("{stage}.wpow"), &wpow);
-            record_f106(trace, format!("{stage}.denominator"), &denominator);
-            record_f106(trace, format!("{stage}.term"), &ds);
-            record_f106(trace, format!("{stage}.sum"), &s);
-
-            let ratio = ds.abs().re / s.abs().re;
-            record_f106(trace, format!("{stage}.relative_term"), &Complex::from(ratio));
-            if ratio < epsilon {
-                record_f106(trace, format!("{prefix}.asymptotic_stop_n"), &Complex::from(F106::from_f64(n as f64)));
-                break;
-            }
-        }
-
-        if flag.contains(DiggammaFlag::RECURRENCE) {
-            for i in 0..asymptotic_threshold.to_i32() {
-                let stage = format!("{prefix}.recurrence_{i:02}");
-                record_f106(trace, format!("{stage}.w_before"), &w);
-                let term = (Complex::<F106>::one() - w).inv();
-                record_f106(trace, format!("{stage}.term"), &term);
-                s += term;
-                record_f106(trace, format!("{stage}.sum"), &s);
-                w -= Complex::one();
-            }
-        }
-
-        if flag.contains(DiggammaFlag::REFLECTION) {
-            let pi = Complex::from(F106::pi());
-            let piz = pi * z;
-            let cos_piz = piz.cos();
-            let sin_piz = piz.sin();
-            let reflection_term = pi * (cos_piz / sin_piz);
-
-            record_f106(trace, format!("{prefix}.reflection.piz"), &piz);
-            record_f106(trace, format!("{prefix}.reflection.cos"), &cos_piz);
-            record_f106(trace, format!("{prefix}.reflection.sin"), &sin_piz);
-            record_f106(trace, format!("{prefix}.reflection.term"), &reflection_term);
-            s -= reflection_term;
-            record_f106(trace, format!("{prefix}.after_reflection"), &s);
-        }
-
-        record_f106(trace, format!("{prefix}.result"), &s);
-        s
-    }
-
-    fn trace_digamma_md128(
-        z: &Complex<MD<128>>,
-        prefix: &str,
-        trace: &mut Vec<DigammaTracePoint>,
-    ) -> Complex<MD<128>> {
-        record_md128(trace, format!("{prefix}.input"), z);
-
-        let threshold = MD::<128>::from(20);
-        let (mut w, flag) = if z.re >= threshold {
-            (z.clone(), DiggammaFlag::empty())
-        } else if z.re >= MD::<128>::from_f64(0.5) {
-            (z.clone() + md_scalar(threshold.clone()), DiggammaFlag::RECURRENCE)
-        } else if z.re >= -MD::<128>::from(47) {
-            (
-                md_scalar(MD::<128>::from(49)) - z.clone(),
-                DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION,
-            )
-        } else {
-            (Complex::<MD<128>>::one() - z.clone(), DiggammaFlag::REFLECTION)
-        };
-        record_md128(trace, format!("{prefix}.w_initial"), &w);
-
-        let half = MD::<128>::one() / MD::<128>::from(2);
-        let log_w = w.clone().ln();
-        let half_over_w = md_scalar(half) / w.clone();
-        let mut s = log_w.clone() - half_over_w.clone();
-        record_md128(trace, format!("{prefix}.log_w"), &log_w);
-        record_md128(trace, format!("{prefix}.half_over_w"), &half_over_w);
-        record_md128(trace, format!("{prefix}.asymptotic_sum_initial"), &s);
-
-        let mut wpow = Complex::<MD<128>>::one();
-        let w2 = w.clone() * w.clone();
-        record_md128(trace, format!("{prefix}.w_squared"), &w2);
-
-        const NMAX: usize = 100;
-        let epsilon = MD::<128>::from_f64(1.0e-30);
-        // Convert the actual F106-rounded coefficients to MD<128>.
-        // This keeps coefficient rounding identical and isolates the arithmetic.
-        let bernoulli = DIGAMMA_BERNOULLI.map(|(hi, lo)| {
-            md_scalar(F106::new_add(hi, lo).to_md128())
-        });
-
-        for n in (2..=NMAX).step_by(2) {
-            wpow *= w2.clone();
-            let denominator = md_scalar(MD::<128>::from_f64(n as f64)) * wpow.clone();
-            let ds = bernoulli[n].clone() / denominator.clone();
-            s -= ds.clone();
-
-            let stage = format!("{prefix}.asym_n{n:03}");
-            record_md128(trace, format!("{stage}.bernoulli"), &bernoulli[n]);
-            record_md128(trace, format!("{stage}.wpow"), &wpow);
-            record_md128(trace, format!("{stage}.denominator"), &denominator);
-            record_md128(trace, format!("{stage}.term"), &ds);
-            record_md128(trace, format!("{stage}.sum"), &s);
-
-            let ratio = ds.clone().abs().re / s.clone().abs().re;
-            record_md128(trace, format!("{stage}.relative_term"), &md_scalar(ratio.clone()));
-            if ratio < epsilon {
-                record_md128(trace, format!("{prefix}.asymptotic_stop_n"), &md_scalar(MD::<128>::from_f64(n as f64)));
-                break;
-            }
-        }
-
-        if flag.contains(DiggammaFlag::RECURRENCE) {
-            for i in 0..threshold.to_i32() {
-                let stage = format!("{prefix}.recurrence_{i:02}");
-                record_md128(trace, format!("{stage}.w_before"), &w);
-                let term = (Complex::<MD<128>>::one() - w.clone()).inv();
-                record_md128(trace, format!("{stage}.term"), &term);
-                s += term.clone();
-                record_md128(trace, format!("{stage}.sum"), &s);
-                w -= Complex::<MD<128>>::one();
-            }
-        }
-
-        if flag.contains(DiggammaFlag::REFLECTION) {
-            // Match the F106 path's pi constant first; this isolates arithmetic
-            // and elementary-function differences from the pi-constant error.
-            let pi = md_scalar(F106::pi().to_md128());
-            let piz = pi.clone() * z.clone();
-            let cos_piz = piz.clone().cos();
-            let sin_piz = piz.clone().sin();
-            let reflection_term = pi.clone() * cos_piz.clone() / sin_piz.clone();
-
-            record_md128(trace, format!("{prefix}.reflection.piz"), &piz);
-            record_md128(trace, format!("{prefix}.reflection.cos"), &cos_piz);
-            record_md128(trace, format!("{prefix}.reflection.sin"), &sin_piz);
-            record_md128(trace, format!("{prefix}.reflection.term"), &reflection_term);
-            s -= reflection_term;
-            record_md128(trace, format!("{prefix}.after_reflection"), &s);
-        }
-
-        record_md128(trace, format!("{prefix}.result"), &s);
-        s
-    }
-
-    fn compare_digamma_traces(
-        title: &str,
-        f106_trace: &[DigammaTracePoint],
-        md_trace: &[DigammaTracePoint],
-    ) {
-        println!("\n========== {title} ==========");
-        let mut first_large: Option<String> = None;
-        let diagnostic_threshold = MD::<128>::from_f64(1.0e-20);
-
-        for f in f106_trace {
-            if let Some(m) = md_trace.iter().find(|m| m.name == f.name) {
-                let re_delta = f.re.clone() - m.re.clone();
-                let im_delta = f.im.clone() - m.im.clone();
-                if first_large.is_none()
-                    && (re_delta.clone().abs() > diagnostic_threshold
-                        || im_delta.clone().abs() > diagnostic_threshold)
-                {
-                    first_large = Some(f.name.clone());
-                }
-
-                println!(
-                    "{:<48} Δre={:.8e} Δim={:.8e} | F106=({:.20e}, {:.20e}) MD=({:.20e}, {:.20e})",
-                    f.name,
-                    re_delta,
-                    im_delta,
-                    f.re,
-                    f.im,
-                    m.re,
-                    m.im,
-                );
-            } else {
-                println!("{:<48} missing in MD trace", f.name);
-            }
-        }
-
-        if let Some(name) = first_large {
-            println!("FIRST |delta| > 1e-20: {name}");
-        } else {
-            println!("No matched stage has |delta| > 1e-20.");
-        }
-
-        for m in md_trace {
-            if !f106_trace.iter().any(|f| f.name == m.name) {
-                println!("{:<48} missing in F106 trace", m.name);
-            }
-        }
-    }
-
-    #[test]
-    fn debug_digamma_reflection_md128() {
-        // This is the exact input used by test_digamma_reflection().
-        let z = Complex::new(
-            F106::from_f64(0.25),
-            F106::from_f64(0.5),
-        );
-        let one_minus_z = Complex::<F106>::one() - z;
-
-        let mut f_z_trace = Vec::new();
-        let psi_z_f106 = trace_digamma_f106(&z, "psi_z", &mut f_z_trace);
-        assert_eq!(psi_z_f106, z.digamma(), "F106 trace must mirror digamma()");
-
-        let mut md_z_trace = Vec::new();
-        let md_z = to_md_complex(z);
-        let psi_z_md = trace_digamma_md128(&md_z, "psi_z", &mut md_z_trace);
-        compare_digamma_traces("psi(z): F106 vs MD<128>", &f_z_trace, &md_z_trace);
-
-        let mut f_one_minus_z_trace = Vec::new();
-        let psi_one_minus_z_f106 = trace_digamma_f106(
-            &one_minus_z,
-            "psi_1_minus_z",
-            &mut f_one_minus_z_trace,
-        );
-        assert_eq!(
-            psi_one_minus_z_f106,
-            one_minus_z.digamma(),
-            "F106 trace must mirror digamma()",
-        );
-
-        let mut md_one_minus_z_trace = Vec::new();
-        let md_one_minus_z = to_md_complex(one_minus_z);
-        let psi_one_minus_z_md = trace_digamma_md128(
-            &md_one_minus_z,
-            "psi_1_minus_z",
-            &mut md_one_minus_z_trace,
-        );
-        compare_digamma_traces(
-            "psi(1-z): F106 vs MD<128>",
-            &f_one_minus_z_trace,
-            &md_one_minus_z_trace,
-        );
-
-        // Compare the reflection identity's final assembly too.
-        let lhs_f106 = psi_one_minus_z_f106 - psi_z_f106;
-        let pi_f106 = Complex::from(F106::pi());
-        let piz_f106 = pi_f106 * z;
-        let rhs_tan_f106 = pi_f106 / piz_f106.tan();
-        let rhs_sincos_f106 = pi_f106 * piz_f106.cos() / piz_f106.sin();
-
-        let lhs_md = psi_one_minus_z_md.clone() - psi_z_md.clone();
-        let pi_md = md_scalar(F106::pi().to_md128());
-        let piz_md = pi_md.clone() * md_z.clone();
-        let rhs_tan_md = pi_md.clone() / piz_md.clone().tan();
-        let rhs_sincos_md = pi_md.clone() * piz_md.clone().cos() / piz_md.clone().sin();
-
-        fn report_real_primitive(
-            name: &str,
-            f106: F106,
-            md: MD<128>,
-        ) {
-            let f106_as_md = f106.to_md128();
-
-            println!(
-                "{name:16} F106={:.35e} \
-                 MD={:.35e} delta={:.8e}",
-                 f106_as_md.clone(), md.clone(),f106_as_md - md,
-            );
-        }
-
-        let x_f106 = piz_f106.re;
-        let y_f106 = piz_f106.im;
-
-        let x_md = x_f106.to_md128();
-        let y_md = y_f106.to_md128();
-
-        report_real_primitive(
-            "sin(x)",
-            x_f106.sin(),
-            x_md.clone().sin(),
-        );
-        report_real_primitive(
-            "cos(x)",
-            x_f106.cos(),
-            x_md.clone().cos(),
-        );
-        report_real_primitive(
-            "exp(y)",
-            y_f106.exp(),
-            y_md.clone().exp(),
-        );
-        report_real_primitive(
-            "exp(-y)",
-            (-y_f106).exp(),
-            (-y_md.clone()).exp(),
-        );
-        report_real_primitive(
-            "sinh(y)",
-            y_f106.sinh(),
-            y_md.clone().sinh(),
-        );
-        report_real_primitive(
-            "cosh(y)",
-            y_f106.cosh(),
-            y_md.clone().cosh(),
-        );
-
-        let exp_pos = y_f106.exp();
-        let exp_neg = (-y_f106).exp();
-        let exp_neg_reciprocal = F106::one() / exp_pos;
-
-        report_real_primitive(
-            "exp(-y) direct",
-            exp_neg,
-            (-y_md.clone()).exp(),
-        );
-
-        report_real_primitive(
-            "exp(-y) reciprocal",
-            exp_neg_reciprocal,
-            MD::<128>::one() / y_md.clone().exp(),
-        );
-
-        println!(
-            "TwoFloat exp(-y) direct - reciprocal = {:.8e}",
-            (exp_neg - exp_neg_reciprocal).to_md128(),
-        );
-
-        let exp_pos = y_f106.exp();
-        let exp_neg_reciprocal = F106::one() / exp_pos;
-        println!(
-            "reciprocal residual = {:.8e}",
-            (exp_neg_reciprocal * exp_pos - F106::one()).to_md128(),
-        );
-
-        let reciprocal_f106 = F106::one() / exp_pos;
-        let exp_pos_md = exp_pos.to_md128();
-        let reciprocal_md = MD::<128>::one() / exp_pos_md;
-        println!(
-            "reciprocal delta (same denominator) = {:.8e}",
-            reciprocal_f106.to_md128() - reciprocal_md,
-        );
-
-        let exp_pos = y_f106.exp();
-
-        let denominator_md = exp_pos.to_md128();
-        let reference = MD::<128>::one() / denominator_md;
-
-        let q0 = F106::one() / exp_pos;
-        let remainder = F106::one() - exp_pos * q0;
-        let q1 = remainder / exp_pos;
-        let corrected = q0 + q1;
-
-        report_real_primitive("reciprocal original", q0, reference.clone());
-        report_real_primitive("reciprocal corrected", corrected, reference);
-
-        println!("remainder = {:.8e}", remainder.to_md128());
-        println!("correction = {:.8e}", q1.to_md128());
-
-        let f106_summary = [
-            ("reflection.lhs", lhs_f106),
-            ("reflection.rhs_tan", rhs_tan_f106),
-            ("reflection.rhs_sincos", rhs_sincos_f106),
-            ("reflection.lhs_minus_rhs_tan", lhs_f106 - rhs_tan_f106),
-            ("reflection.rhs_sincos_minus_tan", rhs_sincos_f106 - rhs_tan_f106),
-        ];
-        let md_summary = [
-            ("reflection.lhs", lhs_md.clone()),
-            ("reflection.rhs_tan", rhs_tan_md.clone()),
-            ("reflection.rhs_sincos", rhs_sincos_md.clone()),
-            ("reflection.lhs_minus_rhs_tan", lhs_md.clone() - rhs_tan_md.clone()),
-            ("reflection.rhs_sincos_minus_tan", rhs_sincos_md.clone() - rhs_tan_md.clone()),
-        ];
-        let f_summary_trace = f106_summary
-            .iter()
-            .map(|(name, value)| DigammaTracePoint {
-                name: (*name).to_string(),
-                re: value.re.to_md128(),
-                im: value.im.to_md128(),
-            })
-            .collect::<Vec<_>>();
-        let md_summary_trace = md_summary
-            .iter()
-            .map(|(name, value)| DigammaTracePoint {
-                name: (*name).to_string(),
-                re: value.re.clone(),
-                im: value.im.clone(),
-            })
-            .collect::<Vec<_>>();
-        compare_digamma_traces(
-            "reflection identity final assembly",
-            &f_summary_trace,
-            &md_summary_trace,
-        );
-
-        let f106_residual = lhs_f106 - rhs_tan_f106;
-        let md_residual = lhs_md - rhs_tan_md;
-        println!(
-            "\\nReflection residual (target: 0): F106=({:.20e}, {:.20e}), MD<128>=({:.20e}, {:.20e})",
-            f106_residual.re.to_md128(),
-            f106_residual.im.to_md128(),
-            md_residual.re,
-            md_residual.im,
         );
     }
 
@@ -1767,6 +1162,12 @@ mod precision_tests {
     use std::str::FromStr;
 
     use super::*;
+    use crate::multi_precision::{
+        F256,
+        WrappedComplex,
+    };
+    use crate::precision::convert_real;
+    use formulac::core::ComplexNum;
 
     const EPSILON: f64 = 1e-29;
 
@@ -1793,8 +1194,8 @@ mod precision_tests {
     fn gamma_known_values() {
         assert_close(c(0.5, 0.0).gamma(), s("1.7724538509055160272981674833411451827975494561224", "0"), "gamma(1/2)");
         assert_close(c(5.0, 0.0).gamma(), c(24.0, 0.0), "gamma(5)");
-        assert_close(c(20.0, 0.0).gamma_by_taylor_expansion(), c(121645100408832000.0, 0.0), "gamma(20), taylor");
-        assert_close(c(20.0, 0.0).gamma_by_stirling_series(), c(121645100408832000.0, 0.0), "gamma(20), stirling");
+        assert_close(c(20.0, 0.0).gamma(), c(121645100408832000.0, 0.0), "gamma(20), taylor");
+        assert_close(ComplexMath::exp(ln_gamma(c(20.0, 0.0))), c(121645100408832000.0, 0.0), "gamma(20), stirling");
     }
 
     #[test]
@@ -1848,6 +1249,78 @@ mod precision_tests {
             assert!(Complex::new(-2.5, im).digamma().is_finite(), "{im}");
             let value = c(-2.5, im).digamma();
             assert!(value.re.is_finite() && value.im.is_finite(), "{im}");
+        }
+    }
+
+    /// 計算方法の異なる F256 の値を基準にして、相対誤差を求める
+    ///
+    /// ψ は零点を持つので、 |ψ| < 1 では絶対誤差にする
+    fn errors<T: GammaReal>(z: Complex<T>) -> (f64, f64) {
+        let exact = |z: Complex<T>| WrappedComplex(Complex::new(convert_real::<T, F256>(&z.re), convert_real(&z.im)));
+        let (gamma_exact, digamma_exact) = (exact(z).gamma(), exact(z).digamma());
+        (
+            ((exact(gamma(z)) - gamma_exact).abs() / gamma_exact.abs()).to_f64(),
+            (exact(digamma(z)) - digamma_exact).abs().to_f64() / digamma_exact.abs().to_f64().max(1.0),
+        )
+    }
+
+    /// 計算方法の切り替わる境界を含む格子点で、誤差を確かめる
+    fn check_against_f256<T: GammaReal>() {
+        let boundaries = [T::TAYLOR_MAX_IM, T::MIN_NORM].map(|im| [im - 1e-9, im + 1e-9]);
+        let ims = [0.0, 1e-9, 0.4, -0.9, 3.7, -6.0, 12.5, 40.0, -300.0].into_iter().chain(boundaries.into_iter().flatten());
+        for im in ims {
+            for i in -130..=130 {
+                let re = i as f64 * 0.237;
+                let z = Complex::new(T::from_f64(re) / T::from_f64(1.1), T::from_f64(im));
+                if z.is_zero() {
+                    continue;
+                }
+                // ln Γ(z) の丸め誤差が、そのまま Γ(z) の相対誤差になる
+                let ln_gamma = z.re.to_f64().hypot(im).max(1.0) * 6.0;
+                let (gamma, digamma) = errors(z);
+                assert!(gamma <= 4.0 * T::EPSILON * ln_gamma, "gamma({re}, {im}): {gamma:e}");
+                assert!(digamma <= 16.0 * T::EPSILON, "digamma({re}, {im}): {digamma:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn f64_agrees_with_f256() { check_against_f256::<f64>(); }
+
+    #[test]
+    fn f106_agrees_with_f256() { check_against_f256::<F106>(); }
+
+    /// 極に近い点でも、極からの距離の丸め誤差が拡大されないこと
+    #[test]
+    fn errors_do_not_grow_near_poles() {
+        fn check<T: GammaReal>() {
+            for pole in [0.0, -1.0, -3.0, -20.0, -21.0, -50.0] {
+                for distance in [1e-3, -1e-6, 1e-12] {
+                    let z = Complex::new(T::from_f64(pole) + T::from_f64(distance), T::from_f64(distance));
+                    let (gamma, digamma) = errors(z);
+                    assert!(gamma <= 1000.0 * T::EPSILON, "gamma({pole} + {distance}): {gamma:e}");
+                    assert!(digamma <= 16.0 * T::EPSILON, "digamma({pole} + {distance}): {digamma:e}");
+                }
+            }
+        }
+        check::<f64>();
+        check::<F106>();
+    }
+
+    #[test]
+    fn gamma_is_infinite_at_poles() {
+        for pole in [0.0, -1.0, -20.0, -21.0, -1000.0] {
+            assert_eq!(Complex::new(pole, 0.0).gamma().re, f64::INFINITY, "f64: {pole}");
+            assert!(!c(pole, 0.0).gamma().re.is_finite(), "F106: {pole}");
+        }
+    }
+
+    /// Γ(z) が f64 の範囲より小さくなる場合は、 0 になること
+    #[test]
+    fn gamma_underflows_to_zero() {
+        for (re, im) in [(-200.5, 0.3), (-1000.2, -2.0), (3.0, 600.0)] {
+            assert!(Complex::new(re, im).gamma().is_zero(), "f64: {re}, {im}");
+            assert!(c(re, im).gamma().is_zero(), "F106: {re}, {im}");
         }
     }
 }
