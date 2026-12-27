@@ -306,7 +306,7 @@ fn gamma_integer(x: &F106) -> F106 {
 /// inverse-gamma Taylor expansion coefficients
 ///
 /// value = hi + lo (相対誤差 1e-32 以下)
-fn inv_gamma_coef() -> [F106; 50] {
+fn inv_gamma_coef() -> &'static [F106; 50] {
     const INV_GAMMA_COEF: [(f64, f64); 50] = [
         (                     1.0,                      0.0),
         (      0.5772156649015329,   -4.942915152430645e-18),
@@ -363,7 +363,7 @@ fn inv_gamma_coef() -> [F106; 50] {
         || INV_GAMMA_COEF.map(|(hi, lo)| F106::new_add(hi, lo))
     );
 
-    *RETVAL
+    &RETVAL
 }
 
 
@@ -372,7 +372,7 @@ fn inv_gamma_coef() -> [F106; 50] {
 /// B₂/(2·1),
 /// B₄/(4·3),
 /// ...
-fn stirling_bernoulli() -> [F106; 20] {
+fn stirling_bernoulli() -> &'static [F106; 20] {
     const STIRLING_BERNOULLI: [(f64, f64); 20] = [
         (     0.08333333333333333,    4.625929269271485e-18),
         (   -0.002777777777777778,   1.0601087908747154e-19),
@@ -400,7 +400,7 @@ fn stirling_bernoulli() -> [F106; 20] {
         || STIRLING_BERNOULLI.map(|(hi, lo)| F106::new_add(hi, lo))
     );
 
-    *RETVAL
+    &RETVAL
 }
 
 impl Gamma for Complex<F106> {
@@ -1100,12 +1100,10 @@ impl Digamma for Complex<F106> {
         const NMAX: usize = 100;
         let epsilon = F106::from_f64(1.0e-30);
 
-        let bernoulli = DIGAMMA_BERNOULLI.map(|(hi, lo)| {
-            Self::from(F106::new_add(hi, lo))
-        });
         for n in (2..=NMAX).step_by(2) {
             wpow *= w2;
-            let ds = bernoulli[n] / (Self::from(F106::from_f64(n as f64)) * wpow);
+            let (hi, lo) = DIGAMMA_BERNOULLI[n];
+            let ds = Self::from(F106::new_add(hi, lo)) / (wpow * F106::from_f64(n as f64));
             s -= ds;
             if ds.abs().re / s.abs().re < epsilon {
                 break;
