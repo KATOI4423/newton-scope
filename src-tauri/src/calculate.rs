@@ -26,6 +26,7 @@ use std::str::FromStr;
 use std::sync::{
     Mutex,
 };
+use tauri::ipc::Response;
 
 use crate::btm;
 use crate::multi_precision::{
@@ -644,16 +645,24 @@ where
 ///  - y: 矩形領域の左上のY座標（canvas全体に対するオフセット）
 ///  - w: 矩形領域の幅
 ///  - h: 矩形領域の高さ
+///
+/// ## Returns
+/// 反復回数 (u16) を並べた、リトルエンディアンのバイト列
+///  └> 数値の配列のまま返すとJSONに変換され、計算以上に時間がかかる
 #[tauri::command]
-pub async fn render_tile(x: u32, y: u32, w: u32, h: u32) -> Result<Vec<u16>, String> {
+pub async fn render_tile(x: u32, y: u32, w: u32, h: u32) -> Result<Response, String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
-        snapshot().render(x, y, w, h)
+        to_le_bytes(&snapshot().render(x, y, w, h))
     }).await;
 
     match result {
-        Ok(data) => Ok(data),
+        Ok(data) => Ok(Response::new(data)),
         Err(e) => Err(e.to_string())
     }
+}
+
+fn to_le_bytes(data: &[u16]) -> Vec<u8> {
+    data.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
 fn jet(t: f64) -> [u8; 4] {
@@ -936,6 +945,18 @@ mod tests {
         let Fractal::F64(f) = &fractal else { panic!("f64 is enough for 512 px") };
         assert!(matches!(f.formulac(), Formulac::F64(_)));
         assert_eq!((f.formula(), *f.canvas().center()), ("z^4 - 1", Complex::new(0.386, 0.427)));
+    }
+
+    /// フロントエンドで Uint16Array として読めるバイト列を返すこと
+    #[test]
+    fn render_tile_returns_little_endian_bytes() {
+        use tauri::ipc::{InvokeResponseBody, IpcResponse};
+
+        assert_eq!(to_le_bytes(&[0x0102, 0xfffe]), [0x02, 0x01, 0xfe, 0xff]);
+
+        let response = tauri::async_runtime::block_on(render_tile(0, 0, 8, 4)).unwrap();
+        let InvokeResponseBody::Raw(bytes) = response.body().unwrap() else { panic!("sent as JSON") };
+        assert_eq!(bytes.len(), 8 * 4 * 2);
     }
 
     /// 色の表を引いた結果が、ピクセルごとに計算した色と一致すること

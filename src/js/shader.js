@@ -308,6 +308,18 @@ function slideCopyTexture(size, pixelDx, pixelDy) {
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
 }
 
+/**
+ * 矩形領域の反復回数を計算する
+ * @param {{x: number, y: number, w: number, h: number}} rect 計算する矩形領域
+ * @returns {Promise<Uint16Array>}
+ */
+async function fetchTile(rect) {
+    const data = await invoke("render_tile", rect);
+    // 通常は ArrayBuffer だが、IPCがpostMessageにフォールバックした場合は、バイト値の配列になることがある
+    const buffer = (data instanceof ArrayBuffer) ? data : Uint8Array.from(data).buffer;
+    return new Uint16Array(buffer);
+}
+
 /** texture.front と texture.back を入れ替える (Ping-Pong) */
 function switchTexture() {
     let temp = texture.front;
@@ -332,8 +344,7 @@ export async function updateTile(pixelDx, pixelDy) {
 
     // 移動量が画面サイズ以上の場合はBlitできないので、全画面書き換えとする
     if (Math.abs(pixelDx) >= totalSize || Math.abs(pixelDy) >= totalSize) {
-        const data = await invoke("render_tile", { x: 0, y: 0, w: totalSize, h: totalSize });
-        const array = new Uint16Array(data);
+        const array = await fetchTile({ x: 0, y: 0, w: totalSize, h: totalSize });
         updateTexture(array, totalSize, totalSize, 0, 0);
         renderFrame();
         return;
@@ -354,11 +365,7 @@ export async function updateTile(pixelDx, pixelDy) {
     }
 
     const updatePromises = requests.map(async (req) => {
-        const data = await invoke("render_tile", {
-            x: req.x, y: req.y, w: req.w, h: req.h
-        });
-
-        const array = new Uint16Array(data);
+        const array = await fetchTile(req);
         updateTexture(array, req.w, req.h, req.x, req.y);
     });
 
