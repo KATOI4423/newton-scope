@@ -44,6 +44,12 @@ jobs:
                     lld \
                     pkg-config \
 
+            # Cargo.lock を管理していないので、実際にビルドするバージョンに合わせて作り直す
+            - name: generate third party licenses
+              run: |
+                cargo install cargo-about --locked --version 0.9.3 --features cli
+                node scripts/third-party-licenses.mjs
+
             - uses: tauri-apps/tauri-action@v0
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

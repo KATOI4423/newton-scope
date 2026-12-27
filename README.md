@@ -81,3 +81,12 @@ FMA 命令の設定 (`src-tauri/.cargo/config.toml`) を反映させるため、
 ## ライセンス
 
 [MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のどちらかを選択できます。
+
+使用している crate のライセンスは、[THIRD_PARTY_LICENSES.txt](src-tauri/THIRD_PARTY_LICENSES.txt) にまとめて、アプリに同梱しています。リリース時には自動で作り直します。依存 crate を変更したときは、次のコマンドで更新してください ([Node.js](https://nodejs.org/) が必要です)。
+
+```bash
+cargo install cargo-about --locked --version 0.9.3 --features cli
+node scripts/third-party-licenses.mjs
+```
+
+使用を認めるライセンスは `src-tauri/about.toml` で指定しています。それ以外のライセンスの crate が加わると、エラーになります。
