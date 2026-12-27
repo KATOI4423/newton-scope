@@ -818,7 +818,8 @@ impl Digamma for Complex<f64> {
         const ASYMPTOTIC_THRESHOLD: f64 = 10.0;
         let (mut w, flag) = if self.re >= ASYMPTOTIC_THRESHOLD {
             (*self, DiggammaFlag::empty())
-        } else if self.re >= 1.0 {
+        } else if self.re >= 0.5 {
+            // Re(z) = 1 の左側で相反公式を使うと、 ψ(1-z) と cot(πz) の極が打ち消し合って桁落ちするので、漸化式を使う
             (self + ASYMPTOTIC_THRESHOLD, DiggammaFlag::RECURRENCE)
         } else if self.re >= -(ASYMPTOTIC_THRESHOLD - 1.0) {
             (1.0 - self + ASYMPTOTIC_THRESHOLD, DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION)
@@ -1083,7 +1084,8 @@ impl Digamma for Complex<F106> {
         let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
         let (mut w, flag) = if self.re >= asymptotic_threshold {
             (*self, DiggammaFlag::empty())
-        } else if self.re >= F106::one() {
+        } else if self.re >= F106::from_f64(0.5) {
+            // Re(z) = 1 の左側で相反公式を使うと、 ψ(1-z) と cot(πz) の極が打ち消し合って桁落ちするので、漸化式を使う
             (self + Self::from(asymptotic_threshold), DiggammaFlag::RECURRENCE)
         } else if self.re >= -F106::new_sub(ASYMPTOTIC_THRESHOLD, 1.0) {
             (Self::from(F106::new_add(ASYMPTOTIC_THRESHOLD, 1.0)) - self, DiggammaFlag::RECURRENCE | DiggammaFlag::REFLECTION)
@@ -1252,7 +1254,7 @@ mod digamma_f106_tests {
         let asymptotic_threshold = F106::new_add(ASYMPTOTIC_THRESHOLD, 0.0);
         let (mut w, flag) = if z.re >= asymptotic_threshold {
             (*z, DiggammaFlag::empty())
-        } else if z.re >= F106::one() {
+        } else if z.re >= F106::from_f64(0.5) {
             (z + Complex::from(asymptotic_threshold), DiggammaFlag::RECURRENCE)
         } else if z.re >= -F106::new_sub(ASYMPTOTIC_THRESHOLD, 1.0) {
             (
@@ -1341,10 +1343,9 @@ mod digamma_f106_tests {
         record_md128(trace, format!("{prefix}.input"), z);
 
         let threshold = MD::<128>::from(48);
-        let one_real = MD::<128>::one();
         let (mut w, flag) = if z.re >= threshold {
             (z.clone(), DiggammaFlag::empty())
-        } else if z.re >= one_real {
+        } else if z.re >= MD::<128>::from_f64(0.5) {
             (z.clone() + md_scalar(threshold.clone()), DiggammaFlag::RECURRENCE)
         } else if z.re >= -MD::<128>::from(47) {
             (
@@ -1814,6 +1815,20 @@ mod precision_tests {
         assert_close(c(1.0, 0.0).digamma(), s("-0.577215664901532860606512090082402431042159335939923598805767", "0"), "digamma(1)");
         assert_close(c(0.5, 0.0).digamma(), s("-1.963510026021423479440976332998755567193159604660434107047127", "0"), "digamma(1/2)");
         assert_close(c(1000.0, 0.0).digamma(), s("6.9072551956488120520500061142514977454795198337688800669678595150", "0"), "digamma(1000)");
+    }
+
+    /// ψ(1 - ε) = ψ(1) - ε π^2/6 + O(ε^2)
+    #[test]
+    fn digamma_just_below_one() {
+        let psi_1 = -std::f64::consts::EULER_GAMMA;
+        for eps in [1e-9, 1e-12] {
+            let value = Complex::new(1.0 - eps, 0.0).digamma().re;
+            assert!((value - psi_1).abs() < 1e-8, "f64: digamma(1 - {eps:e}) = {value}");
+        }
+        for eps in [1e-9, 1e-16, 1e-20] {
+            let value = Complex::from(F106::one() - F106::from_f64(eps)).digamma().re.to_f64();
+            assert!((value - psi_1).abs() < 1e-8, "F106: digamma(1 - {eps:e}) = {value}");
+        }
     }
 
     #[test]
