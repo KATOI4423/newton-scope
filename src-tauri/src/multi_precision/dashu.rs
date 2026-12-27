@@ -679,6 +679,9 @@ impl <const N: usize> Real for MD<N> {
 
 impl <const N: usize> RealMath for MD<N> {
     // Basic
+    fn is_sign_negative(&self) -> bool {
+        *self < Self::zero()
+    }
     fn from_f64(v: f64) -> Self {
         let value = FBig::<HalfAway, 2>::from_f64(v).unwrap();
         value.into()

@@ -4,10 +4,6 @@ use formulac::{
     CompiledFormulas,
     Scratch,
 };
-use num_traits::{
-    One,
-    Zero,
-};
 use rayon::prelude::*;
 use std::ops::{
     Add,
@@ -176,9 +172,8 @@ fn is_identical<C>(lhs: &C, rhs: &C) -> bool
 where
     C: ComplexNum<Real: RealMath>,
 {
-    let is_positive = |x: C::Real| C::Real::one() / x > C::Real::zero();
-    let is_identical = |l: C::Real, r: C::Real| l == r && (!l.is_zero() || is_positive(l) == is_positive(r));
-    lhs == rhs && is_identical(lhs.re(), rhs.re()) && is_identical(lhs.im(), rhs.im())
+    let has_same_sign = |l: C::Real, r: C::Real| l.is_sign_negative() == r.is_sign_negative();
+    lhs == rhs && has_same_sign(lhs.re(), rhs.re()) && has_same_sign(lhs.im(), rhs.im())
 }
 
 fn calc_escape_time<C>(
@@ -433,6 +428,10 @@ where
 mod tests {
     use super::*;
     use num_complex::Complex;
+    use num_traits::{
+        One,
+        Zero,
+    };
 
     fn info(w: u32, h: u32) -> CalcInfo<Complex<f64>> {
         let newton = formulac::Builder::new("z^3 - 1", ["z"])
@@ -537,6 +536,13 @@ mod tests {
         assert!(!is_identical(&c(1.0, 0.0), &c(1.0, -0.0)));
         assert!(!is_identical(&c(1.0, 0.0), &c(1.0, f64::EPSILON)));
         assert!(!is_identical(&c(f64::NAN, 0.0), &c(f64::NAN, 0.0)));
+
+        use crate::multi_precision::{ComplexF106, F106};
+        let c = |re: f64, im: f64| ComplexF106::from_parts(F106::from_f64(re), F106::from_f64(im));
+        assert!(is_identical(&c(1.0, 0.0), &c(1.0, 0.0)));
+        assert!(is_identical(&c(-0.0, 2.0), &c(-0.0, 2.0)));
+        assert!(!is_identical(&c(1.0, 0.0), &c(1.0, -0.0)));
+        assert!(!is_identical(&c(1.0, 0.0), &c(1.0, f64::EPSILON)));
     }
 
     /// 根が 0 の場合も、F106 で収束と判定されること

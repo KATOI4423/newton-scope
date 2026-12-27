@@ -35,6 +35,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     /// Returns the value with its fractional part removed.
     fn trunc(self) -> Self;
 
+    /// Returns whether the sign is negative. `-0.0` is negative if the type has it.
+    fn is_sign_negative(&self) -> bool;
+
     // Trigonometric functions
     /// Returns the sine of the value.
     fn sin(self) -> Self;
@@ -119,6 +122,7 @@ impl RealMath for f64 {
     fn from_f64(v: f64) -> Self { v }
     fn fract(self) -> Self { self.fract() }
     fn trunc(self) -> Self { self.trunc() }
+    fn is_sign_negative(&self) -> bool { f64::is_sign_negative(*self) }
 
     fn sin(self) -> Self { self.sin() }
     fn cos(self) -> Self { self.cos() }

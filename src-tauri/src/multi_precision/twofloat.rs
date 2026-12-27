@@ -513,6 +513,9 @@ impl RealMath for F106 {
     fn from_f64(v: f64) -> Self {
         Self { inner: TwoFloat::from_f64(v) }
     }
+    fn is_sign_negative(&self) -> bool {
+        F106::is_sign_negative(self)
+    }
 
     fn fract(self) -> Self {
         Self::from(self.inner.fract())
