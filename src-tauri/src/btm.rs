@@ -4,7 +4,6 @@ use formulac::{
     CompiledFormulas,
     Scratch,
 };
-use num_traits::Zero;
 use rayon::prelude::*;
 use std::ops::{
     Add,
@@ -129,20 +128,24 @@ where
     z - if a.is_one() { step } else { step * a }
 }
 
+/// # |lhs - rhs| / |lhs| < relative_error かどうかを判定する (両方が 0 とみなせる場合も true)
 #[inline]
 fn is_same<C>(lhs: &C, rhs: &C, relative_error: C::Real) -> bool
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
-    let delta = lhs.clone() - rhs.clone();
+    // |z|^2 がこの値以下なら、0 とみなす
+    const NORM_SQR_MIN: f64 = 1.0e-280;
+    let norm_sqr = |z: &C| z.re() * z.re() + z.im() * z.im();
 
-    if !(lhs.re().is_zero() && lhs.im().is_zero()) {
-        (delta / lhs.clone()).abs() < relative_error
-    } else if !(rhs.re().is_zero() && rhs.im().is_zero()) {
-        (delta / rhs.clone()).abs() < relative_error
-    } else {
-        true
+    if norm_sqr(lhs) <= C::Real::from_f64(NORM_SQR_MIN) {
+        // どちらも極小なら 0 に収束したとみなす
+        // 相対誤差で比較すると、0 の直前の非正規化数で反復が止まったときに、収束と判定されない
+        return norm_sqr(rhs) <= C::Real::from_f64(NORM_SQR_MIN);
     }
+
+    let delta = lhs.clone() - rhs.clone();
+    (delta / lhs.clone()).abs() < relative_error
 }
 
 fn calc_escape_time<C>(
@@ -382,4 +385,33 @@ where
     }
 
     buffer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use num_complex::Complex;
+    use num_traits::One;
+
+    #[test]
+    fn is_same_near_zero() {
+        let c = |re: f64| Complex::new(re, 0.0);
+        assert!(is_same(&c(0.0), &c(0.0), 1e-4));
+        assert!(is_same(&c(1e-323), &c(5e-324), 1e-4));
+        assert!(!is_same(&c(1e-323), &c(1e-3), 1e-4));
+        assert!(!is_same(&c(0.0), &c(1.0), 1e-4));
+        assert!(!is_same(&c(1.0), &c(f64::NAN), 1e-4));
+    }
+
+    /// 根が 0 の場合も、F106 で収束と判定されること
+    #[test]
+    fn root_at_zero_converges_in_f106() {
+        use crate::multi_precision::{ComplexF106, F106};
+
+        let newton = formulac::Builder::<ComplexF106, ARITY>::new("sin(z) - z/2", ["z"])
+            .compile_with_derivative_fused("z").unwrap();
+        let mut scratch = newton.new_scratch();
+        let z = ComplexF106::from_parts(F106::from_f64(-0.609375), F106::from_f64(-0.75));
+        assert!(calc_escape_time(z, &ComplexF106::one(), &newton, &mut scratch, 64) < 20);
+    }
 }
