@@ -13,12 +13,18 @@ use num_traits::{
     Zero,
 };
 
+#[allow(dead_code, reason = "この型での描画には、まだ対応していない")]
+mod big_float;
 mod complex;
 pub(crate) mod dashu;
 pub(crate) mod twofloat;
 
 pub(crate) type MD<const N: usize> = dashu::MD<N>;
 pub(crate) type F106 = twofloat::F106;
+#[allow(dead_code, reason = "この型での描画には、まだ対応していない")]
+pub(crate) type F256 = big_float::BigFloat<4>;
+#[allow(dead_code, reason = "この型での描画には、まだ対応していない")]
+pub(crate) type F512 = big_float::BigFloat<8>;
 pub(crate) use complex::WrappedComplex;
 pub(crate) use twofloat::ComplexF106;
 
