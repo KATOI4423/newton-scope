@@ -688,17 +688,21 @@ where
 
 #[tauri::command]
 pub async fn save_png(path: String) -> Result<(), String> {
-    let (metadata, size, max_iter) = {
-        match &*FRACTAL.lock().map_err(|e| format!("Inner Error: Mutex lock failed: {}", e))? {
-            Fractal::F64(f) => save_png_get_data(f)?,
-            Fractal::F106(f) => save_png_get_data(f)?,
-        }
+    // 途中で設定が変更されても画像とメタデータが一致するように、同じ複製から両方を作る
+    tauri::async_runtime::spawn_blocking(move || save_png_inner(&snapshot(), &path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
+    let (metadata, size, max_iter) = match fractal {
+        Fractal::F64(f) => save_png_get_data(f)?,
+        Fractal::F106(f) => save_png_get_data(f)?,
     };
-    let enum_index = FRACTAL.lock().map_err(|e| format!("Inner Error: Mutex lock failed: {}", e))?
-        .to_index();
+    let enum_index = fractal.to_index();
 
     let calc_data = {
-        let mut raw_data = render_tile(0, 0, size, size).await?;
+        let mut raw_data = fractal.render(0, 0, size, size);
         let size = size as usize;
 
         // canvasとy軸が反転しているので、行の順番を逆転させる
@@ -716,7 +720,7 @@ pub async fn save_png(path: String) -> Result<(), String> {
     };
     let rgba_data = apply_color_map(calc_data, max_iter);
 
-    let file = std::fs::File::create(&path)
+    let file = std::fs::File::create(path)
         .map_err(|e| e.to_string())?;
     let mut writer = std::io::BufWriter::new(file);
 
@@ -863,6 +867,43 @@ mod tests {
             assert_eq!(loaded.formula(), "z^2 - 2");
             assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
+    }
+
+    /// 保存したPNGの画像とメタデータが、保存に使った設定と一致すること
+    #[test]
+    fn saved_png_matches_fractal() {
+        const SIZE: u16 = 32;
+        const MAX_ITER: u16 = 20;
+        let mut fractal = Fractal::default();
+        let Fractal::F64(f) = &mut fractal else { unreachable!() };
+        f.set_formula("z^4 - 1").unwrap();
+        f.set_max_iter(MAX_ITER);
+        f.canvas_mut().set_size(SIZE);
+        f.canvas_mut().set_center(0.25, -0.5);
+
+        let path = std::env::temp_dir().join(format!("newton-scope-test-{}.png", std::process::id()));
+        save_png_inner(&fractal, path.to_str().unwrap()).unwrap();
+        let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+        let mut reader = png::Decoder::new(file).read_info().unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let text = |keyword: &str| reader.info().uncompressed_latin1_text.iter()
+            .find(|chunk| chunk.keyword == keyword).unwrap().clone();
+        assert_eq!(text("Generics").text, "0");
+        let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(
+            &text("FractalParameters"), Formulac::F64(FormulacInner::new()),
+        ).unwrap();
+        assert_eq!((loaded.formula(), loaded.max_iter()), ("z^4 - 1", MAX_ITER));
+
+        // 画像は上端が先頭で、計算結果は下端が先頭になっている
+        let size = usize::from(SIZE);
+        let data = Fractal::F64(loaded).render(0, 0, SIZE.into(), SIZE.into());
+        let expected: Vec<u8> = data.chunks(size).rev().flatten()
+            .flat_map(|&iter| jet(f64::from(iter) / f64::from(MAX_ITER)))
+            .collect();
+        assert_eq!(pixels, expected);
     }
 
     #[test]
