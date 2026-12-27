@@ -730,7 +730,7 @@ pub struct ImportResult {
     scale_str:  String,
 }
 
-fn import_from_png_build_fractal_inner<T>(metadata_text: &TEXtChunk) -> Result<FractalInner<T>, String>
+fn import_from_png_build_fractal_inner<T>(metadata_text: &TEXtChunk, formulac: Formulac) -> Result<FractalInner<T>, String>
 where
     T: RealMath + FromStr + Send + Sync + 'static
         + AddAssign + SubAssign + MulAssign + DivAssign + RemAssign
@@ -739,6 +739,8 @@ where
     let mut f: FractalInner<T> = serde_json::from_str(&metadata_text.text)
         .map_err(|e| e.to_string())?;
 
+    // Formulacはserializeされないので、T に対応するものを設定する
+    f.formulac = formulac;
     let formula = f.formula().to_string();
     f.set_formula(&formula)
         .map_err(|e| e.to_string())?;
@@ -770,18 +772,21 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         // center_strとscale_strの取得時にFRACTALをlockするので、デッドロックしないように、
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
-        match enum_index {
-            0 => {
-                let fo = import_from_png_build_fractal_inner::<f64>(metadata_text)?;
-                let formula = fo.formula().to_string();
-                let size = fo.canvas().size().into();
-                let max_iter = fo.max_iter();
-
-                *f = Fractal::F64(fo);
-                (formula, size, max_iter)
-            },
+        let fractal = match enum_index {
+            0 => Fractal::F64(import_from_png_build_fractal_inner(
+                metadata_text, Formulac::F64(FormulacInner::new()),
+            )?),
+            1 => Fractal::F106(import_from_png_build_fractal_inner(
+                metadata_text, Formulac::F106(FormulacInner::new()),
+            )?),
             _ => return Err(format!("Invalid Generics Parameters ({}) in {}.", enum_index, &path)),
-        }
+        };
+        let params = match &fractal {
+            Fractal::F64(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
+            Fractal::F106(fr) => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()),
+        };
+        *f = fractal;
+        params
     };
 
     Ok(ImportResult {
@@ -822,6 +827,27 @@ mod tests {
                     assert!((a - b).norm() <= EPSILON * a.norm().max(1.0), "{formula} at {z:?}: {a} != {b}");
                 }
             }
+        }
+    }
+
+    /// F106 で保存したフラクタルを読み込めること
+    #[test]
+    fn f106_fractal_survives_png_metadata() {
+        let mut fr = Fractal::default();
+        fr.up();
+        let Fractal::F106(fr) = &mut fr else { unreachable!() };
+        for i in 1..200 {
+            let x = F106::from_f64(i as f64) / F106::from_f64(7.3);
+            fr.canvas_mut().set_center(x, -x / F106::from_f64(3.0e5));
+            fr.set_formula("z^2 - 2").unwrap();
+
+            let (text, _, _) = save_png_get_data(fr).unwrap();
+            let chunk = TEXtChunk { keyword: "FractalParameters".into(), text };
+            let loaded: FractalInner<F106> = import_from_png_build_fractal_inner(
+                &chunk, Formulac::F106(FormulacInner::new()),
+            ).unwrap();
+            assert_eq!(loaded.formula(), "z^2 - 2");
+            assert!(matches!(loaded.formulac(), Formulac::F106(_)));
         }
     }
 
