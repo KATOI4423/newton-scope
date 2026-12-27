@@ -49,8 +49,8 @@ pub(crate) struct BigFloat<const N: usize> {
     mant: [u64; N],
 }
 
-/// 係数表に使う型. 使用する最も高い精度 (N = 8) より1桁多く持ち、表の誤差が結果に影響しないようにする
-pub(crate) type Wide = BigFloat<9>;
+/// 係数表に使う型. 初等関数を計算できる最も高い精度より1桁多く持ち、表の誤差が結果に影響しないようにする
+pub(crate) type Wide = BigFloat<{ kernel::MAX_LIMBS + 1 }>;
 
 /// 指数がこの範囲を超えたら、無限大または 0 とする. i32 の範囲より小さくして、指数同士の加減算の桁あふれを防ぐ
 const MAX_EXP: i32 = 1 << 29;

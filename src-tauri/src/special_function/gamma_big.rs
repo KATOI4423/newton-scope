@@ -154,13 +154,27 @@ fn digamma<const N: usize>(z: Complex<BigFloat<N>>) -> Complex<BigFloat<N>> {
     ComplexMath::ln(q) - q_inv * BigFloat::pow2(-1) - asymptotic_series(q_inv, |_| 1.0) - sum
 }
 
-impl<const N: usize> Gamma for WrappedComplex<BigFloat<N>> {
-    fn gamma(&self) -> Self { Self(gamma(self.0)) }
+fn resize<const N: usize, const M: usize>(z: Complex<BigFloat<N>>) -> Complex<BigFloat<M>> {
+    Complex::new(z.re.resize(), z.im.resize())
 }
 
-impl<const N: usize> Digamma for WrappedComplex<BigFloat<N>> {
-    fn digamma(&self) -> Self { Self(digamma(self.0)) }
+/// 仮数の桁数 => 途中の計算に使う桁数
+///
+/// ln Γ(q) は数百になり、その丸め誤差が Γ(q) の相対誤差になるので、1桁多くする
+macro_rules! impl_gamma {
+    ($($n:literal => $guarded:literal),*) => {
+        $(
+            impl Gamma for WrappedComplex<BigFloat<$n>> {
+                fn gamma(&self) -> Self { Self(resize(gamma::<$guarded>(resize(self.0)))) }
+            }
+
+            impl Digamma for WrappedComplex<BigFloat<$n>> {
+                fn digamma(&self) -> Self { Self(resize(digamma::<$guarded>(resize(self.0)))) }
+            }
+        )*
+    };
 }
+impl_gamma!(4 => 5, 8 => 9);
 
 #[cfg(test)]
 mod tests {
@@ -174,9 +188,9 @@ mod tests {
     };
     use formulac::core::ComplexNum;
 
-    /// 許容する相対誤差. |z| が大きいほど ln Γ(z) の丸め誤差が拡大されるので、精度の限界より大きくする
-    const EPSILON_F256: f64 = 1.0e-73;
-    const EPSILON_F512: f64 = 1.0e-149;
+    /// 許容する相対誤差. 公式の両辺で引数の丸め誤差が拡大されるので、精度の限界より大きくする
+    const EPSILON_F256: f64 = 1.0e-74;
+    const EPSILON_F512: f64 = 1.0e-151;
 
     const POINTS: [(f64, f64); 16] = [
         (0.3, 0.7), (1.0, 1.0), (0.5, 0.0), (2.5, -3.0), (-0.4, 0.2), (-3.7, 1.1), (-12.3, -0.01), (0.1, 30.0),
@@ -198,7 +212,9 @@ mod tests {
         assert!(error <= epsilon, "{name}: {error}");
     }
 
-    fn check_known_values<const N: usize>(epsilon: f64) {
+    fn check_known_values<const N: usize>(epsilon: f64)
+    where WrappedComplex<BigFloat<N>>: Gamma + Digamma
+    {
         let real = |v: BigFloat<N>| WrappedComplex(Complex::from(v));
         let mut factorial = BigFloat::one();
         for n in 1..=60 {
@@ -226,7 +242,9 @@ mod tests {
     }
 
     /// 倍数公式と漸化式が成り立つこと. z と 2z で、漸化式と漸近展開の使われ方が異なる
-    fn check_identities<const N: usize>(epsilon: f64) {
+    fn check_identities<const N: usize>(epsilon: f64)
+    where WrappedComplex<BigFloat<N>>: Gamma + Digamma
+    {
         let half = c::<N>(0.5, 0.0);
         let one = c::<N>(1.0, 0.0);
         let two = c::<N>(2.0, 0.0);
@@ -259,15 +277,16 @@ mod tests {
     /// 漸近展開を始める大きさが異なる F512 や、別の方法で計算する F106 と一致すること
     #[test]
     fn precisions_agree() {
-        let shrink = |z: WrappedComplex<F512>| WrappedComplex(Complex::new(z.0.re.resize(), z.0.im.resize()));
+        const EPSILON: f64 = 4.0 * <F256 as RealMath>::EPSILON;
+        let shrink = |z: WrappedComplex<F512>| WrappedComplex(resize(z.0));
         let to_f106 = |v: F256| {
             let hi = v.to_f64();
             F106::from_f64(hi) + F106::from_f64((v - F256::from_f64(hi)).to_f64())
         };
         for (re, im) in POINTS {
             let (z, w) = (c::<4>(re, im), c::<8>(re, im));
-            assert_close(z.gamma(), shrink(w.gamma()), EPSILON_F256, &format!("Γ({re}, {im})"));
-            assert_close(z.digamma(), shrink(w.digamma()), EPSILON_F256, &format!("ψ({re}, {im})"));
+            assert_close(z.gamma(), shrink(w.gamma()), EPSILON, &format!("Γ({re}, {im})"));
+            assert_close(z.digamma(), shrink(w.digamma()), EPSILON, &format!("ψ({re}, {im})"));
 
             let low = ComplexF106::from_c64(Complex::new(re, im));
             for (actual, expected) in [(low.gamma(), z.gamma()), (low.digamma(), z.digamma())] {

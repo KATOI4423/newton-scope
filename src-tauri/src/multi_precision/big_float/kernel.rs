@@ -16,8 +16,11 @@ use super::{
     Class,
     Wide,
 };
-/// 初等関数を計算できる、最も高い精度. 上げる場合は、Wide・consts.rs の桁数・INV_FACT の項数も増やす
-const MAX_LIMBS: usize = 8;
+
+/// 初等関数を計算できる、最も高い精度. 上げる場合は、consts.rs の桁数と INV_FACT の項数も増やす
+///
+/// F512 の特殊関数の途中の計算に使うために、F512 より1桁多くする
+pub(super) const MAX_LIMBS: usize = 9;
 
 /// exp の表の分割数: 2^(j/64)
 const EXP_DIV: usize = 64;

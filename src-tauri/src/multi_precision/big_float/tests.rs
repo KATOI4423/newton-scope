@@ -96,6 +96,7 @@ fn arithmetic_is_correctly_rounded() {
     check_arithmetic::<2>();
     check_arithmetic::<4>();
     check_arithmetic::<8>();
+    check_arithmetic::<9>();
 }
 
 /// 近い値の差で、桁が大量に打ち消し合っても正確なこと
@@ -252,6 +253,13 @@ fn f256_functions_are_accurate() {
 #[test]
 fn f512_functions_are_accurate() {
     check_functions::<8>();
+}
+
+/// 特殊関数の途中の計算に使う精度
+#[test]
+fn guarded_functions_are_accurate() {
+    check_functions::<5>();
+    check_functions::<9>();
 }
 
 /// 引数が小さくても、相対誤差が大きくならないこと. 級数の先頭の数項と比較する
