@@ -34,6 +34,7 @@ const state = {
     size:           0, // 適用済みの画像サイズ (選択直後のpresetSizeの値とは異なることがある)
     wheelAccum:     0,
     isDragging:     false,
+    dragPos:        { x: 0, y: 0 }, // ドラッグ中に最後に処理したマウスの位置
     // 入力蓄積用バッファ
     pendingMove:    { dx: 0, dy: 0 },
     pendingZoom:    { level: 0, x: 0, y: 0 },
@@ -348,19 +349,32 @@ requestAnimationFrame(interactionLoop);
 elements.canvas.addEventListener('pointerdown', (e) => {
     elements.canvas.setPointerCapture(e.pointerId);
     state.isDragging = true;
+    state.dragPos = { x: e.clientX, y: e.clientY };
 });
 elements.canvas.addEventListener('pointerup', (e) => {
     elements.canvas.releasePointerCapture(e.pointerId);
+    accumulateDrag(e);
     state.isDragging = false;
 });
 elements.canvas.addEventListener('pointermove', (e) => {
+    accumulateDrag(e);
+})
+
+/**
+ * 前回のイベントからの移動量を蓄積する
+ *
+ * 描画中などで処理が遅れると、複数の移動が1つのイベントにまとめられることがある。
+ * WebKitのmovementX/Yには最後の1回分しか含まれず、画像がマウスから遅れていくため、座標の差から求める
+ */
+function accumulateDrag(e) {
     if (!state.isDragging) {
         return;
     }
 
-    state.pendingMove.dx += e.movementX;
-    state.pendingMove.dy += e.movementY;
-})
+    state.pendingMove.dx += e.clientX - state.dragPos.x;
+    state.pendingMove.dy += e.clientY - state.dragPos.y;
+    state.dragPos = { x: e.clientX, y: e.clientY };
+}
 
 elements.canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
