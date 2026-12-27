@@ -59,12 +59,15 @@ impl Gamma for Complex<f64> {
              0.14123806553180318E-17,  -0.22987456844353702E-18,        0.17144063219273374E-19,
         ];
 
-        let mut n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
+        let n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
         let w = self - n;
+        // Γ(z) = (z-1)(z-2)...(z-n) Γ(w), 1/Γ(w) = w * r(w)
+        // z-n = w なので、n >= 1 の場合は約分して、zが整数(w = 0)のときの 0/0 を避ける
         let mut s = Self::ONE;
-        while n > 0.0 {
-            s *= self - n;
-            n -= 1.0;
+        let mut k = 1.0;
+        while k < n {
+            s *= self - k;
+            k += 1.0;
         }
 
         // 経験則により展開に必要な項数を求める
@@ -78,7 +81,7 @@ impl Gamma for Complex<f64> {
             r = r * w + coef;
         }
 
-        s / (r * w)
+        if n >= 1.0 { s / r } else { s / (r * w) }
     }
 
     fn gamma_by_stirling_series(&self) -> Self {
@@ -437,12 +440,14 @@ impl Gamma for Complex<F106> {
     fn gamma_by_taylor_expansion(&self) -> Self {
         let coef = inv_gamma_coef();
 
-        let mut n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
+        let n = self.re.floor(); // この関数が呼ばれる段階で、Re(z)は正となっている
         let w = self - n;
+        // Complex<f64> の実装と同様に、z-n = w を約分する
         let mut s = Self::one();
-        while n > F106::zero() {
-            s *= self - n;
-            n -= F106::one();
+        let mut k = F106::one();
+        while k < n {
+            s *= self - k;
+            k += F106::one();
         }
 
         // 経験則により展開に必要な項数を求める
@@ -463,7 +468,7 @@ impl Gamma for Complex<F106> {
             r = r * w + c;
         }
 
-        s / (r * w)
+        if n >= F106::one() { s / r } else { s / (r * w) }
     }
 
     fn gamma_by_stirling_series(&self) -> Self {
