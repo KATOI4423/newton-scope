@@ -14,7 +14,7 @@ use num_traits::{
 };
 
 #[allow(dead_code, reason = "この型での描画には、まだ対応していない")]
-mod big_float;
+pub(crate) mod big_float;
 mod complex;
 pub(crate) mod dashu;
 pub(crate) mod twofloat;

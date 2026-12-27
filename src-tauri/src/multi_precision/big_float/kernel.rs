@@ -14,10 +14,8 @@ use super::{
     consts,
     BigFloat,
     Class,
+    Wide,
 };
-
-/// 表に使う型. 使用する最も高い精度 (N = 8) より1桁多く持ち、表の誤差が結果に影響しないようにする
-type Wide = BigFloat<9>;
 /// 初等関数を計算できる、最も高い精度. 上げる場合は、Wide・consts.rs の桁数・INV_FACT の項数も増やす
 const MAX_LIMBS: usize = 8;
 

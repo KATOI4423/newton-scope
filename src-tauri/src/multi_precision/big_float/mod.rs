@@ -49,6 +49,9 @@ pub(crate) struct BigFloat<const N: usize> {
     mant: [u64; N],
 }
 
+/// 係数表に使う型. 使用する最も高い精度 (N = 8) より1桁多く持ち、表の誤差が結果に影響しないようにする
+pub(crate) type Wide = BigFloat<9>;
+
 /// 指数がこの範囲を超えたら、無限大または 0 とする. i32 の範囲より小さくして、指数同士の加減算の桁あふれを防ぐ
 const MAX_EXP: i32 = 1 << 29;
 
@@ -116,7 +119,7 @@ fn cmp_limbs<const N: usize>(lhs: &[u64; N], rhs: &[u64; N]) -> Ordering {
 }
 
 impl<const N: usize> BigFloat<N> {
-    const BITS: u32 = LIMB_BITS * N as u32;
+    pub const BITS: u32 = LIMB_BITS * N as u32;
 
     pub const ZERO: Self = Self::special(Class::Zero, false);
     pub const NAN: Self = Self::special(Class::Nan, false);
@@ -127,7 +130,7 @@ impl<const N: usize> BigFloat<N> {
     }
 
     /// 2^exp
-    const fn pow2(exp: i32) -> Self {
+    pub const fn pow2(exp: i32) -> Self {
         let mut mant = [0; N];
         mant[N - 1] = 1 << (LIMB_BITS - 1);
         Self { is_negative: false, class: Class::Finite, exp: exp + 1, mant }
@@ -178,7 +181,7 @@ impl<const N: usize> BigFloat<N> {
 
     /// 精度を変える. 桁が減る場合は四捨五入する
     #[inline(always)]
-    fn resize<const M: usize>(self) -> BigFloat<M> {
+    pub fn resize<const M: usize>(self) -> BigFloat<M> {
         let Self { is_negative, class, exp, .. } = self;
         let limb = |i: usize| if i + N >= M { self.mant[i + N - M] } else { 0 };
         let mant = std::array::from_fn(limb);
@@ -209,13 +212,18 @@ impl<const N: usize> BigFloat<N> {
         self.class == Class::Nan
     }
 
+    /// 絶対値が 2^exp 未満となる最小の exp. 0, 無限大, NaN では None
+    pub fn exponent(&self) -> Option<i32> {
+        (self.class == Class::Finite).then_some(self.exp)
+    }
+
     #[inline(always)]
     fn both_finite(&self, rhs: &Self) -> bool {
         self.class == Class::Finite && rhs.class == Class::Finite
     }
 
     /// 2^k を掛ける
-    fn mul_pow2(self, k: i32) -> Self {
+    pub fn mul_pow2(self, k: i32) -> Self {
         if self.class != Class::Finite {
             return self;
         }

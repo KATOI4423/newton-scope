@@ -63,6 +63,11 @@ impl<const N: usize> BigFloat<N> {
     }
 
     /// 四捨五入して変換する
+    pub fn from_ubig(value: &UBig) -> Self {
+        Self::from_fbig(&FBig::from(IBig::from(value.clone())))
+    }
+
+    /// 四捨五入して変換する
     pub(super) fn from_fbig(value: &FBig<HalfAway, 2>) -> Self {
         let repr = value.repr();
         if repr.is_infinite() {

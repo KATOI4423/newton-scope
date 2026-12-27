@@ -23,6 +23,10 @@ use crate::multi_precision::{
 
 pub(crate) trait Gamma {
     fn gamma(&self) -> Self;
+}
+
+/// 引数の大きさに応じて使い分ける、Gamma 関数の計算方法
+trait GammaSeries {
     fn gamma_by_taylor_expansion(&self) -> Self;
     fn gamma_by_stirling_series(&self) -> Self;
 }
@@ -48,7 +52,9 @@ impl Gamma for Complex<f64> {
             result
         }
     }
+}
 
+impl GammaSeries for Complex<f64> {
     fn gamma_by_taylor_expansion(&self) -> Self {
         #[allow(clippy::approx_constant, reason = "係数表の値を文献の表記のまま並べるため")]
         const COEF: [f64; 30] = [
@@ -438,7 +444,9 @@ impl Gamma for Complex<F106> {
             result
         }
     }
+}
 
+impl GammaSeries for Complex<F106> {
     fn gamma_by_taylor_expansion(&self) -> Self {
         let coef = inv_gamma_coef();
 
@@ -502,12 +510,6 @@ impl Gamma for Complex<F106> {
 impl Gamma for ComplexF106 {
     fn gamma(&self) -> Self {
         Self(self.0.gamma())
-    }
-    fn gamma_by_taylor_expansion(&self) -> Self {
-        Self(self.0.gamma_by_taylor_expansion())
-    }
-    fn gamma_by_stirling_series(&self) -> Self {
-        Self(self.0.gamma_by_stirling_series())
     }
 }
 
