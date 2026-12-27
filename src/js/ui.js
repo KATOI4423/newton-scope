@@ -26,6 +26,7 @@ const elements = {
     maxIter:    document.getElementById('maxIter'),
     iterRange:  document.getElementById('iterRange'),
     zoomSpeed:  document.getElementById('zoomSpeed'),
+    palette:    document.getElementById('palette'),
     showColorBar: document.getElementById('showColorBar'),
     resetBtn:   document.getElementById('resetBtn'),
     saveBtn:    document.getElementById('saveBtn'),
@@ -127,10 +128,11 @@ async function setDefault(isUserClidked) {
 async function applyDefault() {
     await invoke("initialize");
 
-    const [defaultFormula, defaultSize, defaultMaxIter] = await Promise.all([
+    const [defaultFormula, defaultSize, defaultMaxIter, defaultPalette] = await Promise.all([
         invoke("get_default_formula"),
         invoke("get_default_size"),
-        invoke("get_default_max_iter")
+        invoke("get_default_max_iter"),
+        invoke("get_default_palette"),
     ]);
 
     elements.fexpr.value = defaultFormula;
@@ -139,6 +141,7 @@ async function applyDefault() {
     setSize(defaultSize);
     elements.presetSize.value = defaultSize;
 
+    elements.palette.value = defaultPalette;
     syncMaxIterInputs(defaultMaxIter);
     await updateColors();
     state.prevMaxIter = defaultMaxIter;
@@ -186,6 +189,12 @@ async function initSyntaxHelp() {
     }
 }
 
+/** パレットの選択肢を作る */
+async function initPalettes() {
+    const palettes = await invoke("get_palettes");
+    elements.palette.replaceChildren(...palettes.map(({ id, label }) => new Option(label, id)));
+}
+
 function insertAtCursor(input, text, isFunction) {
     const start = input.selectionStart;
     const end = input.selectionEnd;
@@ -208,6 +217,7 @@ function insertAtCursor(input, text, isFunction) {
 async function initialize() {
     await initGLSetup();
     await initSyntaxHelp();
+    await initPalettes();
     await setDefault(false);
 }
 
@@ -503,6 +513,15 @@ function syncMaxIterInputs(value) {
 }
 
 
+elements.palette.addEventListener('change', async () => {
+    const palette = elements.palette.value;
+    await enqueueRender(async () => {
+        await invoke("set_palette", { palette });
+        await updateColors();
+        await updateTile(0, 0); // 反復回数は変わらないので、計算し直さずに塗り直す
+    });
+});
+
 /** 色バーの表示を切り替え、空いた幅に合わせて画像の表示サイズを変える */
 function setColorBarVisible(isVisible) {
     elements.showColorBar.checked = isVisible;
@@ -642,6 +661,7 @@ async function importPng(path) {
     let formula = "";
     let size = 0;
     let maxIter = 0;
+    let palette = "";
     let precision = "";
     let center = "";
     let scale = "";
@@ -652,6 +672,7 @@ async function importPng(path) {
         formula = importResults.formula;
         size = Number(importResults.size);
         maxIter = Number(importResults.maxIter);
+        palette = importResults.palette;
         precision = importResults.precisionStr;
         center = importResults.centerStr;
         scale = importResults.scaleStr;
@@ -667,6 +688,7 @@ async function importPng(path) {
     elements.presetSize.value = size;
     setSize(size);
 
+    elements.palette.value = palette;
     syncMaxIterInputs(maxIter); await updateColors(); state.prevMaxIter = maxIter;
     elements.precision.textContent = precision;
     elements.center.textContent = center;

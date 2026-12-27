@@ -21,7 +21,10 @@ use crate::btm::{
     self,
     Rect,
 };
-use crate::color::color_table;
+use crate::color::{
+    Palette,
+    Rgba,
+};
 use crate::multi_precision::{
     CalcComplex,
     F106,
@@ -233,6 +236,8 @@ struct FractalInner<T: Precision> {
     formula:    String,
     canvas:     Canvas<T>,
     max_iter:   u16,
+    #[serde(default)] // パレットを選べなかったバージョンで保存した画像には、この項目がない
+    palette:    Palette,
 }
 
 impl<T: Precision> std::fmt::Debug for FractalInner<T> {
@@ -241,6 +246,7 @@ impl<T: Precision> std::fmt::Debug for FractalInner<T> {
             .field("formula", &self.formula)
             .field("canvas", &self.canvas)
             .field("max_iter", &self.max_iter)
+            .field("palette", &self.palette)
             .finish_non_exhaustive()
     }
 }
@@ -276,6 +282,19 @@ impl<T: Precision> FractalInner<T> {
         self.max_iter
     }
 
+    fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+    }
+
+    fn palette(&self) -> Palette {
+        self.palette
+    }
+
+    /// 反復回数 0..=max_iter に割り当てる色
+    fn color_table(&self) -> Vec<Rgba> {
+        self.palette.color_table(self.max_iter)
+    }
+
     fn view(&self) -> View<T::Complex> {
         View {
             center: self.canvas().center().clone().into(),
@@ -301,6 +320,7 @@ impl<T: Precision> FractalInner<T> {
                 size: self.canvas().size(),
             },
             max_iter: self.max_iter,
+            palette: self.palette,
         }
     }
 }
@@ -312,6 +332,7 @@ impl<T: Precision> Default for FractalInner<T> {
             formula:    default::FORMULA.to_string(),
             canvas:     Canvas::default(),
             max_iter:   default::FRACTAL_MAX_ITER,
+            palette:    Palette::default(),
         }
     }
 }
@@ -529,8 +550,30 @@ pub fn set_max_iter(max_iter: u16) {
 /// 現在の設定で、反復回数 0..=max_iter に割り当てる色を、RGBA の順に並べて返す
 #[tauri::command]
 pub fn get_color_table() -> Response {
-    let max_iter = with_fractal!(&*FRACTAL.lock().unwrap(), f => f.max_iter());
-    Response::new(color_table(max_iter).into_flattened())
+    let colors = with_fractal!(&*FRACTAL.lock().unwrap(), f => f.color_table());
+    Response::new(colors.into_flattened())
+}
+
+#[derive(Debug, Serialize)]
+pub struct PaletteItem {
+    id: Palette,
+    label: &'static str,
+}
+
+/// 選択できるパレットの一覧を返す
+#[tauri::command]
+pub fn get_palettes() -> Vec<PaletteItem> {
+    Palette::ALL.iter().map(|&id| PaletteItem { id, label: id.label() }).collect()
+}
+
+#[tauri::command]
+pub fn get_default_palette() -> Palette {
+    Palette::default()
+}
+
+#[tauri::command]
+pub fn set_palette(palette: Palette) {
+    with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_palette(palette))
 }
 
 #[tauri::command]
@@ -622,29 +665,30 @@ fn to_le_bytes(data: &[u16]) -> Vec<u8> {
     data.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
+/// # 反復回数を色に変換する
+///
+/// ## Params
+///  - colors: 反復回数の順に並べた色. 範囲を超える反復回数には、最後の色を割り当てる
+fn apply_color_map(buffer: Vec<u16>, colors: &[Rgba]) -> Vec<u8> {
     const CHUNK: usize = 1 << 16; // 1タスクで処理するピクセル数
 
-    // 反復回数は高々 max_iter 通りなので、色を先に計算しておく
-    let colors = color_table(max_iter);
-
+    let last = colors.len() - 1;
     let mut rgba = vec![0; buffer.len() * 4];
     rgba.par_chunks_mut(CHUNK * 4)
         .zip(buffer.par_chunks(CHUNK))
         .for_each(|(rgba, iters)| {
             for (pixel, &iter) in rgba.as_chunks_mut().0.iter_mut().zip(iters) {
-                *pixel = colors[usize::from(iter.min(max_iter))];
+                *pixel = colors[usize::from(iter).min(last)];
             }
         });
     rgba
 }
 
-fn save_png_get_data<T: Precision>(f: &FractalInner<T>) -> Result<(String, u32, u16), String> {
+fn save_png_get_data<T: Precision>(f: &FractalInner<T>) -> Result<(String, u32, Vec<Rgba>), String> {
     let size = f.canvas().size() as u32;
-    let max_iter = f.max_iter();
     let metadata = serde_json::to_string(f)
         .map_err(|e| format!("Inner Error: JSON serialization failed: {}", e))?;
-    Ok((metadata, size, max_iter))
+    Ok((metadata, size, f.color_table()))
 }
 
 #[tauri::command]
@@ -656,7 +700,7 @@ pub async fn save_png(path: String) -> Result<(), String> {
 }
 
 fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
-    let (metadata, size, max_iter) = with_fractal!(fractal, f => save_png_get_data(f)?);
+    let (metadata, size, colors) = with_fractal!(fractal, f => save_png_get_data(f)?);
     let enum_index = fractal.level().index();
 
     let calc_data = {
@@ -676,7 +720,7 @@ fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
 
         raw_data
     };
-    let rgba_data = apply_color_map(calc_data, max_iter);
+    let rgba_data = apply_color_map(calc_data, &colors);
 
     let file = std::fs::File::create(path)
         .map_err(|e| e.to_string())?;
@@ -701,6 +745,7 @@ pub struct ImportResult {
     formula:    String,
     size:       u32,
     max_iter:   u16,
+    palette:    Palette,
     precision_str: &'static str,
     center_str: String,
     scale_str:  String,
@@ -738,7 +783,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         .text
     ).map_err(|e| e.to_string())?;
 
-    let (formula, size, max_iter) = {
+    let (formula, size, max_iter, palette) = {
         // center_strとscale_strの取得時にFRACTALをlockするので、デッドロックしないように、
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
@@ -749,7 +794,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
             Level::F106 => Fractal::F106(import_from_png_build_fractal_inner(metadata_text)?),
         };
         fractal.adjust_precision();
-        let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter()));
+        let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter(), fr.palette()));
         *f = fractal;
         params
     };
@@ -758,6 +803,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         formula,
         size,
         max_iter,
+        palette,
         precision_str: get_precision_str(),
         center_str: get_center_str(),
         scale_str: get_scale_str(),
@@ -936,13 +982,13 @@ mod tests {
         for max_iter in [1, 64, 4096] {
             // 複数のチャンクにまたがり、max_iter を超える値も含むデータ
             let buffer: Vec<u16> = (0..150_000u32).map(|i| (i % (u32::from(max_iter) + 3)) as u16).collect();
-            let colors = color_table(max_iter);
+            let colors = Palette::default().color_table(max_iter);
             let expected: Vec<u8> = buffer.iter()
                 .flat_map(|&iter| colors[usize::from(iter.min(max_iter))])
                 .collect();
-            assert!(apply_color_map(buffer, max_iter) == expected, "max_iter = {max_iter}");
+            assert!(apply_color_map(buffer, &colors) == expected, "max_iter = {max_iter}");
         }
-        assert!(apply_color_map(Vec::new(), 64).is_empty());
+        assert!(apply_color_map(Vec::new(), &Palette::default().color_table(64)).is_empty());
     }
 
     /// 保存したPNGの画像とメタデータが、保存に使った設定と一致すること
@@ -954,6 +1000,7 @@ mod tests {
         let Fractal::F64(f) = &mut fractal else { unreachable!() };
         f.set_formula("z^4 - 1").unwrap();
         f.set_max_iter(MAX_ITER);
+        f.set_palette(Palette::Viridis);
         f.canvas_mut().set_size(SIZE);
         f.canvas_mut().set_center(0.25, -0.5);
 
@@ -969,16 +1016,35 @@ mod tests {
             .find(|chunk| chunk.keyword == keyword).unwrap().clone();
         assert_eq!(text("Generics").text, "0");
         let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(&text("FractalParameters")).unwrap();
-        assert_eq!((loaded.formula(), loaded.max_iter()), ("z^4 - 1", MAX_ITER));
+        assert_eq!((loaded.formula(), loaded.max_iter(), loaded.palette()), ("z^4 - 1", MAX_ITER, Palette::Viridis));
 
         // 画像は上端が先頭で、計算結果は下端が先頭になっている
         let size = usize::from(SIZE);
         let data = Fractal::F64(loaded).render(&Rect { x: 0, y: 0, width: SIZE.into(), height: SIZE.into() });
-        let colors = color_table(MAX_ITER);
+        let colors = Palette::Viridis.color_table(MAX_ITER);
         let expected: Vec<u8> = data.chunks(size).rev().flatten()
             .flat_map(|&iter| colors[usize::from(iter)])
             .collect();
         assert_eq!(pixels, expected);
+    }
+
+    /// パレットを選べなかったバージョンで保存した画像も、読み込めること
+    #[test]
+    fn metadata_without_palette_is_loaded_as_default() {
+        let mut json = serde_json::to_value(FractalInner::<f64>::default()).unwrap();
+        json.as_object_mut().unwrap().remove("palette").unwrap();
+        let chunk = TEXtChunk { keyword: "FractalParameters".into(), text: json.to_string() };
+        let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(&chunk).unwrap();
+        assert_eq!(loaded.palette(), Palette::Jet);
+    }
+
+    /// 計算精度が切り替わっても、パレットが引き継がれること
+    #[test]
+    fn palette_survives_precision_change() {
+        let mut fractal = Fractal::default();
+        with_fractal!(&mut fractal, f => f.set_palette(Palette::Inferno));
+        let palette = with_fractal!(&fractal.convert(Level::F106), f => f.palette());
+        assert_eq!(palette, Palette::Inferno);
     }
 
     #[test]
