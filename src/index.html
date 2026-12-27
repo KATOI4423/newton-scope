@@ -15,6 +15,8 @@
         <canvas id="fractal" width="1024" height="1024"></canvas>
         <div class="color-bar" id="colorBar">
           <canvas id="colorScale" width="16" height="1024"></canvas>
+          <div class="color-stops" id="colorStops" title="Double-click: add or change a color&#10;Drag: move&#10;Right-click: delete"></div>
+          <input id="stopColor" type="color" tabindex="-1" aria-label="Color" />
           <div class="color-ticks" id="colorTicks"></div>
         </div>
       </div>
@@ -74,7 +76,7 @@
 
       <div class="field">
         <label for="palette">
-          Color Palette ― <span class="small">Colors assigned to iterations</span>
+          Color Palette ― <span class="small">Double-click the color bar to edit</span>
         </label>
         <select id="palette"></select>
       </div>

@@ -15,7 +15,7 @@ type Rgb = [u8; 3];
 /// 反復回数 0 から最大反復回数までの色の並び
 ///
 /// 名前は保存した画像に書き込むので、変更しない
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Palette {
     #[default]
@@ -26,17 +26,45 @@ pub enum Palette {
     Viridis,
     Inferno,
     ColorCircle,
+    /// 画面で編集した色の並び
+    Custom(CustomStops),
 }
 
 /// 色を決める点. 間の色は線形に補間する
-struct Stop {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Stop {
     /// 最大反復回数に対する比率
     position: f64,
     color: Rgb,
 }
 
+/// 画面や保存した画像から受け取った色の並び. 1つ以上の点が、position の小さい順に並ぶ
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<Stop>")]
+pub struct CustomStops(Vec<Stop>);
+
+impl TryFrom<Vec<Stop>> for CustomStops {
+    type Error = String;
+
+    fn try_from(stops: Vec<Stop>) -> Result<Self, Self::Error> {
+        /// 最大反復回数より細かく分けても意味がないので、その桁数に合わせた上限
+        const MAX_STOPS: usize = 4096;
+        if stops.is_empty() || stops.len() > MAX_STOPS {
+            return Err(format!("The number of colors must be between 1 and {MAX_STOPS}: {}", stops.len()));
+        }
+        if !stops.iter().all(|stop| (0.0..=1.0).contains(&stop.position)) {
+            return Err("The position of a color must be between 0 and 1".into());
+        }
+        if !stops.is_sorted_by(|a, b| a.position <= b.position) {
+            return Err("Colors must be sorted by position".into());
+        }
+        Ok(Self(stops))
+    }
+}
+
 impl Palette {
-    pub const ALL: [Self; 7] = [
+    /// あらかじめ用意したパレット
+    pub const PRESETS: [Self; 7] = [
         Self::Jet,
         Self::JetInsertBlack,
         Self::JetInsertWhite,
@@ -47,7 +75,7 @@ impl Palette {
     ];
 
     /// 画面に表示する名前
-    pub const fn label(self) -> &'static str {
+    pub const fn label(&self) -> &'static str {
         match self {
             Self::Jet => "Jet",
             Self::JetInsertBlack => "Jet (insert black)",
@@ -56,10 +84,11 @@ impl Palette {
             Self::Viridis => "Viridis",
             Self::Inferno => "Inferno",
             Self::ColorCircle => "Color circle",
+            Self::Custom(_) => "Custom",
         }
     }
 
-    fn stops(self) -> Vec<Stop> {
+    pub fn stops(&self) -> Vec<Stop> {
         // 0xRRGGBB を、等間隔に並べる
         let colors: &[u32] = match self {
             Self::Jet => &[
@@ -80,6 +109,7 @@ impl Palette {
                 0x000004, 0x1b0c41, 0x4a0c6b, 0x781c6d, 0xa52c60, 0xcf4446, 0xed6925, 0xfb9b06, 0xf7d13d, 0xfcffa4,
             ],
             Self::ColorCircle => &[0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xff0000],
+            Self::Custom(stops) => return stops.0.clone(),
         };
         let last = (colors.len() - 1) as f64;
         colors.iter().enumerate()
@@ -91,7 +121,7 @@ impl Palette {
     }
 
     /// # 反復回数 0..=max_iter に割り当てる色の表を作る
-    pub fn color_table(self, max_iter: u16) -> Vec<Rgba> {
+    pub fn color_table(&self, max_iter: u16) -> Vec<Rgba> {
         let stops = self.stops();
         (0..=max_iter)
             .map(|iter| {
@@ -128,7 +158,7 @@ mod tests {
     /// 表の両端が、色の並びの両端に対応すること
     #[test]
     fn table_covers_whole_range() {
-        for palette in Palette::ALL {
+        for palette in Palette::PRESETS {
             let stops = palette.stops();
             for max_iter in [1, 16, 4096] {
                 let table = palette.color_table(max_iter);
@@ -169,11 +199,39 @@ mod tests {
     /// 保存済みの画像を読み込めるように、名前が変わらないこと
     #[test]
     fn palette_names_are_stable() {
-        let names = Palette::ALL.map(|palette| serde_json::to_string(&palette).unwrap());
+        let names = Palette::PRESETS.map(|palette| serde_json::to_string(&palette).unwrap());
         assert_eq!(names, [
             r#""jet""#, r#""jet-insert-black""#, r#""jet-insert-white""#, r#""gray""#, r#""viridis""#, r#""inferno""#,
             r#""color-circle""#,
         ]);
+    }
+
+    /// 編集した色が、保存と読み込みで変わらないこと
+    #[test]
+    fn custom_palette_round_trips() {
+        let json = r#"{"custom":[{"position":0.1,"color":[1,2,3]},{"position":0.5,"color":[255,0,9]},{"position":0.5,"color":[0,0,0]}]}"#;
+        let palette: Palette = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&palette).unwrap(), json);
+        // 同じ位置に2つの点を置くと、色がそこで切り替わる
+        let table = palette.color_table(10);
+        assert_eq!((table[0], table[1], table[5], table[10]), ([1, 2, 3, 255], [1, 2, 3, 255], [0, 0, 0, 255], [0, 0, 0, 255]));
+    }
+
+    /// 壊れた画像のメタデータなどから、不正な色の並びを受け取らないこと
+    #[test]
+    fn malformed_custom_palettes_are_rejected() {
+        for stops in [
+            "[]",
+            r#"[{"position":-0.1,"color":[0,0,0]}]"#,
+            r#"[{"position":1.5,"color":[0,0,0]}]"#,
+            r#"[{"position":null,"color":[0,0,0]}]"#,
+            r#"[{"position":0.5,"color":[0,0,256]}]"#,
+            r#"[{"position":0.5,"color":[0,0]}]"#,
+            r#"[{"position":0.5,"color":[0,0,0]},{"position":0.4,"color":[0,0,0]}]"#,
+        ] {
+            let json = format!(r#"{{"custom":{stops}}}"#);
+            assert!(serde_json::from_str::<Palette>(&json).is_err(), "{json}");
+        }
     }
 
     /// 最大反復回数が 0 でも、表が空にならないこと

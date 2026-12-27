@@ -56,6 +56,46 @@ html, body {
     border-radius: 4px;
 }
 
+/* 色を決める点の編集を受け付ける領域. 帯に重ねる */
+.color-stops {
+    position: absolute;
+    left: 0;
+    width: 16px;
+    height: 100%;
+    cursor: pointer;
+    touch-action: none;
+}
+/* 色を決める点. 画像の邪魔にならないように、マウスを重ねたときだけ表示する */
+.color-stops span {
+    position: absolute;
+    left: -2px;
+    width: 20px;
+    height: 7px;
+    transform: translateY(50%);
+    box-sizing: border-box;
+    border: 1px solid #fff;
+    outline: 1px solid #000;
+    border-radius: 2px;
+    pointer-events: none;
+    opacity: 0;
+}
+.color-stops:hover span,
+.color-stops.is-dragging span {
+    opacity: 1;
+}
+
+/* 色の選択画面だけを使う. display: none にすると、選択画面が開かないことがある */
+#stopColor {
+    position: absolute;
+    left: 16px;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
 .color-ticks {
     display: flex;
     flex-direction: column;

@@ -15,6 +15,8 @@ const elements = {
     coords:     document.querySelector('.coords'),
     colorBar:   document.getElementById('colorBar'),
     colorScale: document.getElementById('colorScale'),
+    colorStops: document.getElementById('colorStops'),
+    stopColor:  document.getElementById('stopColor'),
     colorTicks: document.getElementById('colorTicks'),
     precision:  document.getElementById('precision'),
     center:     document.getElementById('center'),
@@ -37,6 +39,9 @@ const elements = {
 /** 1回のマウスホイール操作で進める、ズーム段階の数の初期値 */
 const DEFAULT_ZOOM_SPEED = 1;
 
+/** 色バーで編集したパレットを表す、選択肢の値 */
+const CUSTOM_PALETTE = 'custom';
+
 /* State Management */
 const state = {
     prevFormula:    "",
@@ -45,7 +50,13 @@ const state = {
     wheelAccum:     0,
     isDragging:     false,
     dragPos:        { x: 0, y: 0 }, // ドラッグ中に最後に処理したマウスの位置
+    // 色を決める点 { position, color: [r, g, b] }. position の小さい順に並ぶ
+    stops:          [], // 現在のパレット
+    customStops:    null, // 最後に編集したパレット
+    draggingStop:   { index: -1, startY: 0 }, // ドラッグ中の点の番号と、開始時のマウスの位置
+    editingStop:    { index: -1, position: 0 }, // 色を選択中の点. まだ追加していない点の番号は -1
     // 入力蓄積用バッファ
+    isStopsPending: false,
     pendingMove:    { dx: 0, dy: 0 },
     pendingZoom:    { level: 0, x: 0, y: 0 },
     // 描画領域のキャッシュ
@@ -141,7 +152,8 @@ async function applyDefault() {
     setSize(defaultSize);
     elements.presetSize.value = defaultSize;
 
-    elements.palette.value = defaultPalette;
+    state.customStops = null;
+    showPalette(defaultPalette);
     syncMaxIterInputs(defaultMaxIter);
     await updateColors();
     state.prevMaxIter = defaultMaxIter;
@@ -192,7 +204,17 @@ async function initSyntaxHelp() {
 /** パレットの選択肢を作る */
 async function initPalettes() {
     const palettes = await invoke("get_palettes");
-    elements.palette.replaceChildren(...palettes.map(({ id, label }) => new Option(label, id)));
+    elements.palette.replaceChildren(
+        ...palettes.map(({ id, label }) => new Option(label, id)),
+        new Option('Custom', CUSTOM_PALETTE),
+    );
+}
+
+/** パレットの選択欄の表示を、適用済みのパレットに合わせる */
+function showPalette(palette) {
+    const isCustom = typeof palette !== 'string'; // { custom: 色を決める点 }
+    if (isCustom) state.customStops = palette[CUSTOM_PALETTE];
+    elements.palette.value = isCustom ? CUSTOM_PALETTE : palette;
 }
 
 function insertAtCursor(input, text, isFunction) {
@@ -238,7 +260,23 @@ async function updateInfoStr() {
 
 /** 画像と色バーの色を、現在の設定に合わせて更新する. 画像は描画し直さない */
 async function updateColors() {
-    drawColorBar(await updateColorTable());
+    const [colors, stops] = await Promise.all([updateColorTable(), invoke("get_palette_stops")]);
+    drawColorBar(colors);
+    // 取得している間に編集された場合は、編集中の値を残す
+    if (!state.isStopsPending) {
+        state.stops = stops;
+        drawColorStops();
+    }
+}
+
+/** 色を決める点を、色バーに重ねて表示する */
+function drawColorStops() {
+    elements.colorStops.replaceChildren(...state.stops.map(({ position, color }) => {
+        const marker = document.createElement('span');
+        marker.style.bottom = `${position * 100}%`;
+        marker.style.background = `rgb(${color.join()})`;
+        return marker;
+    }));
 }
 
 /**
@@ -517,12 +555,112 @@ function syncMaxIterInputs(value) {
 
 
 elements.palette.addEventListener('change', async () => {
-    const palette = elements.palette.value;
+    const id = elements.palette.value;
+    // まだ編集していなければ、直前のパレットから編集を始める
+    if (id === CUSTOM_PALETTE) state.customStops ??= state.stops;
+    const palette = id === CUSTOM_PALETTE ? { [CUSTOM_PALETTE]: state.customStops } : id;
     await enqueueRender(async () => {
         await invoke("set_palette", { palette });
         await updateColors();
         await updateTile(0, 0); // 反復回数は変わらないので、計算し直さずに塗り直す
     });
+});
+
+/** 編集した色をすぐに色バーに表示し、画像を塗り直す */
+async function applyStops(stops) {
+    state.stops = stops;
+    drawColorStops();
+    showPalette({ [CUSTOM_PALETTE]: stops });
+
+    // 連続して編集された場合は、最後の値だけを適用する
+    if (state.isStopsPending) return;
+    state.isStopsPending = true;
+    await enqueueRender(async () => {
+        state.isStopsPending = false;
+        await invoke("set_palette", { palette: { [CUSTOM_PALETTE]: state.stops } });
+        await updateColors();
+        await updateTile(0, 0);
+    });
+}
+
+/** 色バーの上のマウスの位置を、最大反復回数に対する比率に変換する */
+function getStopPosition(e) {
+    const rect = elements.colorStops.getBoundingClientRect();
+    return Math.min(Math.max(1 - (e.clientY - rect.top) / rect.height, 0), 1);
+}
+
+/** マウスの位置にある、色を決める点の番号を返す. なければ -1 を返す */
+function findStop(e) {
+    const HIT_DISTANCE = 6; // px
+    const position = getStopPosition(e);
+    const distances = state.stops.map((stop) => Math.abs(stop.position - position));
+    const nearest = Math.min(...distances);
+    if (!(nearest * elements.colorStops.clientHeight <= HIT_DISTANCE)) return -1;
+    // 端で重なった点は、端から離れる向きに動かせるほうを選ぶ
+    return position < 0.5 ? distances.lastIndexOf(nearest) : distances.indexOf(nearest);
+}
+
+elements.colorStops.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    state.draggingStop = { index: findStop(e), startY: e.clientY };
+    if (state.draggingStop.index < 0) return;
+    elements.colorStops.setPointerCapture(e.pointerId);
+    elements.colorStops.classList.add('is-dragging');
+});
+
+elements.colorStops.addEventListener('pointermove', (e) => {
+    const { index, startY } = state.draggingStop;
+    if (index < 0 || e.clientY === startY) return;
+    state.draggingStop.startY = NaN; // 動き始めた後は、開始位置に戻すこともできる
+    // 隣の点は追い越せない
+    const min = state.stops[index - 1]?.position ?? 0;
+    const max = state.stops[index + 1]?.position ?? 1;
+    const position = Math.min(Math.max(getStopPosition(e), min), max);
+    if (position === state.stops[index].position) return;
+    applyStops(state.stops.with(index, { ...state.stops[index], position }));
+});
+
+for (const type of ['pointerup', 'pointercancel']) {
+    elements.colorStops.addEventListener(type, () => {
+        state.draggingStop.index = -1;
+        elements.colorStops.classList.remove('is-dragging');
+    });
+}
+
+elements.colorStops.addEventListener('dblclick', (e) => {
+    const index = findStop(e);
+    const position = getStopPosition(e);
+    state.editingStop = { index, position };
+
+    // 新しい点の初期値は、その位置に表示している色にする
+    const { height } = elements.colorScale;
+    const y = Math.round((1 - position) * (height - 1));
+    const color = state.stops[index]?.color
+        ?? [...elements.colorScale.getContext('2d').getImageData(0, y, 1, 1).data.subarray(0, 3)];
+    elements.stopColor.value = `#${color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    elements.stopColor.style.top = `${(1 - position) * 100}%`;
+    elements.stopColor.click();
+});
+
+// 色を選ぶまでは点を追加しないので、選択をやめると何も変わらない
+elements.stopColor.addEventListener('input', () => {
+    const { index, position } = state.editingStop;
+    const color = elements.stopColor.value.match(/[0-9a-f]{2}/gi).map((v) => parseInt(v, 16));
+    if (index >= 0) {
+        applyStops(state.stops.with(index, { ...state.stops[index], color }));
+        return;
+    }
+    const next = state.stops.findIndex((stop) => stop.position > position);
+    state.editingStop.index = next < 0 ? state.stops.length : next;
+    applyStops(state.stops.toSpliced(state.editingStop.index, 0, { position, color }));
+});
+
+elements.colorStops.addEventListener('contextmenu', (e) => {
+    const MIN_STOPS = 2;
+    e.preventDefault();
+    const index = findStop(e);
+    if (index < 0 || state.stops.length <= MIN_STOPS) return;
+    applyStops(state.stops.toSpliced(index, 1));
 });
 
 /** 色バーの表示を切り替え、空いた幅に合わせて画像の表示サイズを変える */
@@ -691,7 +829,7 @@ async function importPng(path) {
     elements.presetSize.value = size;
     setSize(size);
 
-    elements.palette.value = palette;
+    showPalette(palette);
     syncMaxIterInputs(maxIter); await updateColors(); state.prevMaxIter = maxIter;
     elements.precision.textContent = precision;
     elements.center.textContent = center;

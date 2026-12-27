@@ -23,6 +23,7 @@ use crate::btm::{
 use crate::color::{
     Palette,
     Rgba,
+    Stop,
 };
 use crate::multi_precision::{
     CalcComplex,
@@ -280,8 +281,8 @@ impl<T: Precision> FractalInner<T> {
         self.palette = palette;
     }
 
-    fn palette(&self) -> Palette {
-        self.palette
+    fn palette(&self) -> &Palette {
+        &self.palette
     }
 
     /// 反復回数 0..=max_iter に割り当てる色
@@ -314,7 +315,7 @@ impl<T: Precision> FractalInner<T> {
                 size: self.canvas().size(),
             },
             max_iter: self.max_iter,
-            palette: self.palette,
+            palette: self.palette.clone(),
         }
     }
 }
@@ -563,10 +564,18 @@ pub struct PaletteItem {
     label: &'static str,
 }
 
-/// 選択できるパレットの一覧を返す
+/// あらかじめ用意したパレットの一覧を返す
 #[tauri::command]
 pub fn get_palettes() -> Vec<PaletteItem> {
-    Palette::ALL.iter().map(|&id| PaletteItem { id, label: id.label() }).collect()
+    Palette::PRESETS.into_iter()
+        .map(|id| PaletteItem { label: id.label(), id })
+        .collect()
+}
+
+/// 現在のパレットの、色を決める点を返す
+#[tauri::command]
+pub fn get_palette_stops() -> Vec<Stop> {
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => f.palette().stops())
 }
 
 #[tauri::command]
@@ -799,7 +808,7 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
             Level::F512 => Fractal::F512(import_from_png_build_fractal_inner(metadata_text)?),
         };
         fractal.adjust_precision();
-        let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter(), fr.palette()));
+        let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter(), fr.palette().clone()));
         *f = fractal;
         params
     };
@@ -1059,7 +1068,7 @@ mod tests {
             .find(|chunk| chunk.keyword == keyword).unwrap().clone();
         assert_eq!(text("Generics").text, "0");
         let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(&text("FractalParameters")).unwrap();
-        assert_eq!((loaded.formula(), loaded.max_iter(), loaded.palette()), ("z^4 - 1", MAX_ITER, Palette::Viridis));
+        assert_eq!((loaded.formula(), loaded.max_iter(), loaded.palette()), ("z^4 - 1", MAX_ITER, &Palette::Viridis));
 
         // 画像は上端が先頭で、計算結果は下端が先頭になっている
         let size = usize::from(SIZE);
@@ -1078,7 +1087,7 @@ mod tests {
         json.as_object_mut().unwrap().remove("palette").unwrap();
         let chunk = TEXtChunk { keyword: "FractalParameters".into(), text: json.to_string() };
         let loaded: FractalInner<f64> = import_from_png_build_fractal_inner(&chunk).unwrap();
-        assert_eq!(loaded.palette(), Palette::Jet);
+        assert_eq!(loaded.palette(), &Palette::Jet);
     }
 
     /// 計算精度が切り替わっても、パレットが引き継がれること
@@ -1086,7 +1095,7 @@ mod tests {
     fn palette_survives_precision_change() {
         let mut fractal = Fractal::default();
         with_fractal!(&mut fractal, f => f.set_palette(Palette::Inferno));
-        let palette = with_fractal!(&fractal.convert(Level::F106), f => f.palette());
+        let palette = with_fractal!(&fractal.convert(Level::F106), f => f.palette().clone());
         assert_eq!(palette, Palette::Inferno);
     }
 

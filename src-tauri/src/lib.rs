@@ -29,6 +29,7 @@ pub fn run() {
       calculate::get_size,
       calculate::get_color_table,
       calculate::get_palettes,
+      calculate::get_palette_stops,
       calculate::get_default_palette,
       calculate::set_palette,
       calculate::move_view,
