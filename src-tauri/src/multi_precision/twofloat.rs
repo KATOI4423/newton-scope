@@ -556,6 +556,9 @@ impl RealMath for F106 {
     fn cosh(self) -> Self {
         kernel::sinh_cosh(self).1
     }
+    fn sinh_cosh(self) -> (Self, Self) {
+        kernel::sinh_cosh(self)
+    }
     /// tanh(|x|) = (1 - exp(-2|x|)) / (1 + exp(-2|x|))
     fn tanh(self) -> Self {
         // |x| > 40 では、1 との差が F106 の精度以下になる

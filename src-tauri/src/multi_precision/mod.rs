@@ -66,6 +66,11 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     /// Returns the hyperbolic cosine of the value.
     fn cosh(self) -> Self;
 
+    /// Returns the hyperbolic sine and cosine of the value as `(sinh, cosh)`.
+    fn sinh_cosh(self) -> (Self, Self) {
+        (self.clone().sinh(), self.cosh())
+    }
+
     /// Returns the hyperbolic tangent of the value.
     fn tanh(self) -> Self;
 
@@ -243,9 +248,10 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         // sin(a + bi) = sin(a) cosh(b) + i cos(a) sinh(b)
         let (a, b) = (self.re, self.im);
         let (sin_a, cos_a) = a.sin_cos();
+        let (sinh_b, cosh_b) = b.sinh_cosh();
         Self {
-            re: sin_a * b.clone().cosh(),
-            im: cos_a * b.sinh(),
+            re: sin_a * cosh_b,
+            im: cos_a * sinh_b,
         }
     }
 
@@ -254,9 +260,10 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         // cos(a + bi) = cos(a) cosh(b) - i sin(a) sinh(b)
         let (a, b) = (self.re, self.im);
         let (sin_a, cos_a) = a.sin_cos();
+        let (sinh_b, cosh_b) = b.sinh_cosh();
         Self {
-            re: cos_a * b.clone().cosh(),
-            im: -(sin_a * b.sinh()),
+            re: cos_a * cosh_b,
+            im: -(sin_a * sinh_b),
         }
     }
 
@@ -309,9 +316,10 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         // sinh(z) = (exp(z) - exp(-z)) / 2 = sinh(x) cos(y) + i cosh(x) sin(y)
         let (x, y) = (self.re, self.im);
         let (sin_y, cos_y) = y.sin_cos();
+        let (sinh_x, cosh_x) = x.sinh_cosh();
         Self {
-            re: x.clone().sinh() * cos_y,
-            im: x.cosh() * sin_y,
+            re: sinh_x * cos_y,
+            im: cosh_x * sin_y,
         }
     }
 
@@ -319,9 +327,10 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         // cosh(z) = (exp(z) + exp(-z)) / 2 = cosh(x) cos(y) + i sinh(x) sin(y)
         let (x, y) = (self.re, self.im);
         let (sin_y, cos_y) = y.sin_cos();
+        let (sinh_x, cosh_x) = x.sinh_cosh();
         Self {
-            re: x.clone().cosh() * cos_y,
-            im: x.sinh() * sin_y,
+            re: cosh_x * cos_y,
+            im: sinh_x * sin_y,
         }
     }
 
@@ -357,7 +366,7 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         // cos(a + bi) = cos(a) cosh(b) - i sin(a) sinh(b)
         let (a, b) = (self.re, self.im);
         let (sin_a, cos_a) = a.sin_cos();
-        let (sinh_b, cosh_b) = (b.clone().sinh(), b.cosh());
+        let (sinh_b, cosh_b) = b.sinh_cosh();
 
         let sin = Self {
             re: sin_a.clone() * cosh_b.clone(),
@@ -378,10 +387,11 @@ impl<T: RealMath> ComplexMath for Complex<T> {
         let im = self.im;
 
         let exp = re.exp();
+        let (sin, cos) = im.sin_cos();
 
         Self {
-            re: exp.clone() * im.clone().cos(),
-            im: exp * im.sin(),
+            re: exp.clone() * cos,
+            im: exp * sin,
         }
     }
 
