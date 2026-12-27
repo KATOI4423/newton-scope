@@ -4,6 +4,10 @@ use formulac::{
     CompiledFormulas,
     Scratch,
 };
+use num_traits::{
+    One,
+    Zero,
+};
 use rayon::prelude::*;
 use std::ops::{
     Add,
@@ -164,6 +168,19 @@ where
     is_nan(z.re()) || is_nan(z.im())
 }
 
+/// # 以降の反復がまったく同じになる値かどうかを判定する
+///
+/// 分岐切断を持つ関数では 0 の符号で値が変わるので、+0 と -0 は区別する
+#[inline]
+fn is_identical<C>(lhs: &C, rhs: &C) -> bool
+where
+    C: ComplexNum<Real: RealMath>,
+{
+    let is_positive = |x: C::Real| C::Real::one() / x > C::Real::zero();
+    let is_identical = |l: C::Real, r: C::Real| l == r && (!l.is_zero() || is_positive(l) == is_positive(r));
+    lhs == rhs && is_identical(lhs.re(), rhs.re()) && is_identical(lhs.im(), rhs.im())
+}
+
 fn calc_escape_time<C>(
     z: C, a: &C,
     newton: &CompiledFormulas<C, ARITY, 2>, scratch: &mut Scratch<C>,
@@ -175,6 +192,11 @@ where
     let mut z1 = z;
     let epsilon: C::Real = C::Real::from_f64(10e-5);
 
+    // 周期軌道の検出 (Brent の方法): 過去の値を1つ保持し、更新間隔を2倍ずつ延ばすことで、任意の周期を検出する
+    const FIRST_CHECKPOINT: u16 = 8;
+    let mut checkpoint = z1.clone();
+    let mut next_checkpoint = FIRST_CHECKPOINT;
+
     for n in 0..max_itr {
         let z2 = newton_method(z1.clone(), a.clone(), newton, scratch);
 
@@ -183,6 +205,13 @@ where
         }
         if is_nan(&z2) {
             break; // 以降も NaN のままで、収束しない
+        }
+        if is_identical(&z2, &checkpoint) {
+            break; // 以降も同じ軌道を繰り返し、収束しない
+        }
+        if n == next_checkpoint {
+            checkpoint = z2.clone();
+            next_checkpoint = next_checkpoint.saturating_mul(2);
         }
 
         z1 = z2;
@@ -404,10 +433,6 @@ where
 mod tests {
     use super::*;
     use num_complex::Complex;
-    use num_traits::{
-        One,
-        Zero,
-    };
 
     fn info(w: u32, h: u32) -> CalcInfo<Complex<f64>> {
         let newton = formulac::Builder::new("z^3 - 1", ["z"])
@@ -457,6 +482,61 @@ mod tests {
         assert!(!is_same(&c(1e-323), &c(1e-3), 1e-4));
         assert!(!is_same(&c(0.0), &c(1.0), 1e-4));
         assert!(!is_same(&c(1.0), &c(f64::NAN), 1e-4));
+    }
+
+    /// 収束せずに周期軌道に入った場合は、最大反復回数まで計算しなくても max_itr と判定されること
+    #[test]
+    fn periodic_orbit_stops_early() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        const MAX_ITR: u16 = 4096;
+
+        let probe = formulac::UserFn::new("probe", |[z]: [Complex<f64>; ARITY]| {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            z
+        }).with_derivative([formulac::UserFn::new("probe'", |[_]: [Complex<f64>; ARITY]| Complex::one())]).unwrap();
+        // z = 0 付近は 0 -> 1 -> 0 -> ... の周期軌道に引き込まれる
+        let newton = formulac::Builder::<Complex<f64>, ARITY>::new("probe(z)^3 - 2*z + 2", ["z"])
+            .with_user_functions([probe])
+            .compile_with_derivative_fused("z").unwrap();
+        let mut scratch = newton.new_scratch();
+
+        for z in [Complex::zero(), Complex::new(0.01, 0.02), Complex::new(-0.03, 0.0)] {
+            CALLS.store(0, Ordering::Relaxed);
+            assert_eq!(calc_escape_time(z, &Complex::one(), &newton, &mut scratch, MAX_ITR), MAX_ITR);
+            assert!(CALLS.load(Ordering::Relaxed) < 200, "{z}: {} calls", CALLS.load(Ordering::Relaxed));
+        }
+    }
+
+    /// 周期軌道の検出の有無で、反復回数が変わらないこと
+    #[test]
+    fn cycle_detection_keeps_escape_time() {
+        const MAX_ITR: u16 = 300;
+        for formula in ["z^3 - 1", "z^3 - 2*z + 2", "z^2 + 1", "sqrt(z) + z^2 + 1", "ln(z) + z"] {
+            let newton = formulac::Builder::<Complex<f64>, ARITY>::new(formula, ["z"])
+                .compile_with_derivative_fused("z").unwrap();
+            let mut scratch = newton.new_scratch();
+            for i in 0..41 * 41 {
+                let start = Complex::new((i % 41) as f64 / 10.0 - 2.0, (i / 41) as f64 / 10.0 - 2.0);
+                let mut z = start;
+                let expected = (0..MAX_ITR).find(|_| {
+                    let next = newton_method(z, Complex::one(), &newton, &mut scratch);
+                    is_same(&std::mem::replace(&mut z, next), &next, 10e-5)
+                }).unwrap_or(MAX_ITR);
+                let actual = calc_escape_time(start, &Complex::one(), &newton, &mut scratch, MAX_ITR);
+                assert_eq!(actual, expected, "{formula} at {start}");
+            }
+        }
+    }
+
+    #[test]
+    fn is_identical_distinguishes_signed_zero() {
+        let c = |re: f64, im: f64| Complex::new(re, im);
+        assert!(is_identical(&c(1.0, 0.0), &c(1.0, 0.0)));
+        assert!(is_identical(&c(-0.0, 2.0), &c(-0.0, 2.0)));
+        assert!(!is_identical(&c(1.0, 0.0), &c(1.0, -0.0)));
+        assert!(!is_identical(&c(1.0, 0.0), &c(1.0, f64::EPSILON)));
+        assert!(!is_identical(&c(f64::NAN, 0.0), &c(f64::NAN, 0.0)));
     }
 
     /// 根が 0 の場合も、F106 で収束と判定されること
