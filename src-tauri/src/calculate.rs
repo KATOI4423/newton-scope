@@ -1,6 +1,6 @@
 use formulac::{
     Builder,
-    CompiledFormula,
+    CompiledFormulas,
     core::ComplexNum,
     err::ParseError,
     UserFn,
@@ -55,8 +55,8 @@ pub(crate) const ARITY: usize = 1;
 struct FormulacInner<C: ComplexNum>
 where
 {
-    f: CompiledFormula<C, ARITY>,
-    df: CompiledFormula<C, ARITY>,
+    /// [f, f'] を同時に計算する数式
+    newton: CompiledFormulas<C, ARITY, 2>,
 }
 
 impl<C> std::fmt::Debug for FormulacInner<C>
@@ -75,41 +75,31 @@ where
     C: ComplexNum + Gamma + Digamma + Send + Sync + 'static,
 {
     fn new() -> Self {
-        let (f, df) = Self::initialize(default::FORMULA).unwrap();
         Self {
-            f,
-            df,
+            newton: Self::initialize(default::FORMULA).unwrap(),
         }
     }
 
-    fn initialize(formula: &str) -> Result<(CompiledFormula<C, ARITY>, CompiledFormula<C, ARITY>), ParseError>
+    fn initialize(formula: &str) -> Result<CompiledFormulas<C, ARITY, 2>, ParseError>
     {
         let gamma = UserFn::new("gamma", |[z]: [C; ARITY]| z.gamma())
             .with_derivative([UserFn::new("gamma'", |[z]: [C; ARITY]| { z.gamma() * z.digamma()})])
             .expect("The count of derivatives are different from ARITY");
-        let (f, df) = Builder::<C, ARITY>::new(formula, ["z"])
+        Builder::<C, ARITY>::new(formula, ["z"])
             .with_user_functions([
                 gamma
             ])
-            .compile_with_derivative("z")?;
-
-        Ok((f, df))
+            .compile_with_derivative_fused("z")
     }
 
     fn set_formula(&mut self, formula: &str) -> Result<(), ParseError>
     {
-        let (f, df) = Self::initialize(formula)?;
-        self.f = f;
-        self.df = df;
+        self.newton = Self::initialize(formula)?;
         Ok(())
     }
 
-    fn func(&self) -> &CompiledFormula<C, ARITY> {
-        &self.f
-    }
-
-    fn deriv(&self) -> &CompiledFormula<C, ARITY> {
-        &self.df
+    fn newton(&self) -> &CompiledFormulas<C, ARITY, 2> {
+        &self.newton
     }
 }
 
@@ -615,8 +605,7 @@ where
             T::from_f64(fr.canvas().size() as f64),
             C::from(fr.canvas().center().clone()),
             fr.canvas().width(),
-            fo.func().clone(),
-            fo.deriv().clone(),
+            fo.newton().clone(),
             C::one(),
     ))
 }
@@ -828,10 +817,7 @@ mod tests {
             for (re, im) in [(0.7, 0.3), (1.8, -0.6), (-0.4, 1.2)] {
                 let z = [Complex::new(re, im)];
                 let w = [ComplexF106::from_parts(F106::from_f64(re), F106::from_f64(im))];
-                for (a, b) in [
-                    (lo.func().eval(&z), hi.func().eval(&w)),
-                    (lo.deriv().eval(&z), hi.deriv().eval(&w)),
-                ] {
+                for (a, b) in lo.newton().eval(&z).into_iter().zip(hi.newton().eval(&w)) {
                     let b = Complex::new(b.re().to_f64(), b.im().to_f64());
                     assert!((a - b).norm() <= EPSILON * a.norm().max(1.0), "{formula} at {z:?}: {a} != {b}");
                 }

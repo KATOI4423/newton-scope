@@ -1,7 +1,7 @@
 use bitvec::prelude::*;
 use formulac::core::ComplexNum;
 use formulac::{
-    CompiledFormula,
+    CompiledFormulas,
     Scratch,
 };
 use num_traits::Zero;
@@ -71,8 +71,7 @@ where
     pub size:   C::Real,
     pub center: C,
     pub range:  C::Real,
-    pub func:   CompiledFormula<C, ARITY>,
-    pub deriv:  CompiledFormula<C, ARITY>,
+    pub newton: CompiledFormulas<C, ARITY, 2>, // [f, f']
     pub coeff:  C
 }
 
@@ -90,13 +89,13 @@ where
     pub fn new(
         x: u32, y: u32, w: u32, h: u32,
         max_itr: u16, size: C::Real, center: C, range: C::Real,
-        func: CompiledFormula<C, ARITY>, deriv: CompiledFormula<C, ARITY>,
+        newton: CompiledFormulas<C, ARITY, 2>,
         coeff: C,
     ) -> Self {
         Self {
             start: Coordinates{ x: x as i64, y: y as i64 },
             width: w, height: h,
-            max_itr, size, center, range, func, deriv,
+            max_itr, size, center, range, newton,
             coeff,
         }
     }
@@ -120,14 +119,13 @@ where
 #[inline]
 fn newton_method<C>(
     z: C, a: C,
-    func: &CompiledFormula<C, ARITY>, fs: &mut Scratch<C>,
-    deriv: &CompiledFormula<C, ARITY>, ds: &mut Scratch<C>,
+    newton: &CompiledFormulas<C, ARITY, 2>, scratch: &mut Scratch<C>,
 ) -> C
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
-    let args = [z.clone()];
-    z - func.eval_with_scratch(&args, fs) / deriv.eval_with_scratch(&args, ds) * a
+    let [f, df] = newton.eval_with_scratch(&[z.clone()], scratch);
+    z - f / df * a
 }
 
 #[inline]
@@ -148,8 +146,7 @@ where
 
 fn calc_escape_time<C>(
     z: C, a: &C,
-    func: &CompiledFormula<C, ARITY>, fs: &mut Scratch<C>,
-    deriv: &CompiledFormula<C, ARITY>, ds: &mut Scratch<C>,
+    newton: &CompiledFormulas<C, ARITY, 2>, scratch: &mut Scratch<C>,
     max_itr: u16,
 ) -> u16
 where
@@ -159,7 +156,7 @@ where
     let epsilon: C::Real = C::Real::from_f64(10e-5);
 
     for n in 0..max_itr {
-        let z2 = newton_method(z1.clone(), a.clone(), func, fs, deriv, ds);
+        let z2 = newton_method(z1.clone(), a.clone(), newton, scratch);
 
         if is_same(&z1, &z2, epsilon.clone()) {
             return n;
@@ -194,7 +191,7 @@ fn calc_edge<C>(
     is_pushed: &mut PushedFlags,
     boundaries: &mut VecDeque<Coordinates>,
     info: &CalcInfo<C>,
-    fs: &mut Scratch<C>, ds: &mut Scratch<C>,
+    scratch: &mut Scratch<C>,
 )
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
@@ -204,20 +201,20 @@ where
 
     // 上辺 (y=0)
     let idx_start = 0;
-    buffer[idx_start] = calc_escape_time(info.get_complex(0, 0), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+    buffer[idx_start] = calc_escape_time(info.get_complex(0, 0), &info.coeff, &info.newton, scratch, info.max_itr);
     for x in 1..w {
         let idx = x as usize;
-        let val = calc_escape_time(info.get_complex(x, 0), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+        let val = calc_escape_time(info.get_complex(x, 0), &info.coeff, &info.newton, scratch, info.max_itr);
         update_boundary(buffer, is_pushed, boundaries, idx, idx - 1, Coordinates { x, y: 0 }, val);
     }
 
     // 下辺 (y=h-1)
     let y_bottom = h - 1;
     let offset_bottom = (y_bottom * w) as usize;
-    buffer[offset_bottom] = calc_escape_time(info.get_complex(0, y_bottom), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+    buffer[offset_bottom] = calc_escape_time(info.get_complex(0, y_bottom), &info.coeff, &info.newton, scratch, info.max_itr);
     for x in 1..w {
         let idx = offset_bottom + x as usize;
-        let val = calc_escape_time(info.get_complex(x, y_bottom), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+        let val = calc_escape_time(info.get_complex(x, y_bottom), &info.coeff, &info.newton, scratch, info.max_itr);
         update_boundary(buffer, is_pushed, boundaries, idx, idx - 1, Coordinates { x, y: y_bottom }, val);
     }
 
@@ -226,7 +223,7 @@ where
         for x in [0, w - 1] {
             let idx = ((y * w) + x) as usize;
             let idx_above = idx - w as usize ; // 上のマスと比較
-            let val = calc_escape_time(info.get_complex(x, y), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+            let val = calc_escape_time(info.get_complex(x, y), &info.coeff, &info.newton, scratch, info.max_itr);
             update_boundary(buffer, is_pushed, boundaries, idx, idx_above, Coordinates { x, y }, val);
         }
     }
@@ -237,7 +234,7 @@ fn track_boundary<C>(
     is_pushed: &mut PushedFlags,
     boundaries: &mut VecDeque<Coordinates>,
     info: &CalcInfo<C>,
-    fs: &mut Scratch<C>, ds: &mut Scratch<C>,
+    scratch: &mut Scratch<C>,
 )
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
@@ -256,7 +253,7 @@ where
 
             let idx = target.to_index(w);
             if buffer[idx] == UNCALCULATED {
-                buffer[idx] = calc_escape_time(info.get_complex(target.x, target.y), &info.coeff, &info.func, fs, &info.deriv, ds, info.max_itr);
+                buffer[idx] = calc_escape_time(info.get_complex(target.x, target.y), &info.coeff, &info.newton, scratch, info.max_itr);
             }
             if (buffer[idx] != boundary_val) && !is_pushed[idx] {
                 is_pushed.set(idx, true);
@@ -304,7 +301,7 @@ where
             };
             infos.push(CalcInfo::new(
                 x, y, w, info.height, info.max_itr, info.size.clone(), info.center.clone(), info.range.clone(),
-                info.func.clone(), info.deriv.clone(), info.coeff.clone(),
+                info.newton.clone(), info.coeff.clone(),
             ));
         }
     } else {
@@ -318,7 +315,7 @@ where
             };
             infos.push(CalcInfo::new(
                 x, y, info.width, h, info.max_itr, info.size.clone(), info.center.clone(), info.range.clone(),
-                info.func.clone(), info.deriv.clone(), info.coeff.clone(),
+                info.newton.clone(), info.coeff.clone(),
             ));
         }
     }
@@ -337,11 +334,10 @@ where
     let mut boundaries = VecDeque::new();
     let mut is_pushed = bitvec![u8, Lsb0; 0 /* false  */; len];
     let mut buffer = vec![UNCALCULATED; len];
-    let mut fs = info.func.new_scratch();
-    let mut ds = info.deriv.new_scratch();
+    let mut scratch = info.newton.new_scratch();
 
-    calc_edge(&mut buffer, &mut is_pushed, &mut boundaries, &info, &mut fs, &mut ds);
-    track_boundary(&mut buffer, &mut is_pushed, &mut boundaries, &info, &mut fs, &mut ds);
+    calc_edge(&mut buffer, &mut is_pushed, &mut boundaries, info, &mut scratch);
+    track_boundary(&mut buffer, &mut is_pushed, &mut boundaries, info, &mut scratch);
     fill_in_the_rest(&mut buffer, info.width, info.height);
 
     buffer
