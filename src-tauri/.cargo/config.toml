@@ -1,4 +1,4 @@
 # F106 の乗算は FMA を多用する。有効にしないと、毎回 libm の関数呼び出しになり、大幅に遅くなる
-# (FMA と AVX2 のない x86_64 CPU では起動できなくなる)
+# (FMA のない x86_64 CPU では起動できなくなる)
 [target.'cfg(target_arch = "x86_64")']
-rustflags = ["-C", "target-feature=+fma,+avx2"]
+rustflags = ["-C", "target-feature=+fma"]
