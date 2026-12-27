@@ -21,6 +21,7 @@ use num_traits::{
     One,
     Zero,
 };
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use twofloat::{
     TwoFloat,
@@ -73,40 +74,24 @@ impl F106 {
         TwoFloat::new_div(lhs, rhs).into()
     }
 
-    /// # exp(-x) (x > 0) の値を高精度で計算する
-    ///
-    /// exp(-x) (x > 0) の精度が exp(x) の半分の桁程度しかないため、負の引数の場合は独自アルゴリズムにする.
-    ///
-    /// ``` math
-    /// exp(-x) = ( exp(-x/(2^k)) )^(2^k)
-    ///         = ( 1 / exp(x/(2^k)) )^(2^k)
-    /// ```
-    ///
-    /// exp(x) と除算は高精度で計算可能、かつ、exp( x/(2^k) ) がオーバーフローしないように k を選ぶことで、
-    /// exp(-x) を高精度かつ安全に計算できる。
-    fn exp_narrowed_range(self) -> Self {
-        let x = -self;
+    /// 上位・下位の f64 に丸めて変換する
+    fn from_md128(md: MD<128>) -> Self {
+        // 上位 f64 はそのまま変換し、 下位 f64 は元の値から引き算して求める
+        let hi = md.to_f64();
+        let lo = (md - MD::<128>::from_f64(hi)).to_f64();
+        TwoFloat::new_add(hi, lo).into()
+    }
 
-        // exp(x / 2^k) の引数を安全な範囲に収める
-        let reduction_limit = Self::from_f64(300.0);
-        let half = Self::from_f64(0.5);
-        let mut z = x;
-        let mut squarings = 0;
-
-        while z > reduction_limit {
-            z *= half;
-            squarings += 1;
+    /// 2^k を掛ける (結果が f64 の範囲外なら inf または 0)
+    fn mul_pow2(self, k: i32) -> Self {
+        // 2^k 自体が f64 で表せない場合があるので、2回に分けて掛ける
+        let half = k / 2;
+        let (s1, s2) = (2.0f64.powi(half), 2.0f64.powi(k - half));
+        let hi = self.inner.hi() * s1 * s2;
+        if !hi.is_finite() {
+            return Self::from_f64(hi);
         }
-
-        // exp(-z) = 1 / exp(z)
-        let mut z = Self::one() / z.exp();
-
-        // exp(-x) = exp(-z) ^ (2^k)
-        for _ in 0..squarings {
-            z *= z;
-        }
-
-        Self::from(z)
+        TwoFloat::new_add(hi, self.inner.lo() * s1 * s2).into()
     }
 
     /// |x| < 0.5 の場合の asinh をマクローリン展開で近似する
@@ -283,12 +268,7 @@ impl FromStr for F106 {
         let md = MD::<128>::from_str(s)
             .map_err(|_| TwoFloatError::ParseError)?;
 
-        // 上位 f64 はそのまま変換し、 下位 f64 は元の値から引き算して求める
-        let hi = md.to_f64();
-        let md_hi = MD::<128>::from_f64(hi);
-        let lo = (md - md_hi).to_f64();
-
-        Ok(Self::from(TwoFloat::new_add(hi, lo)))
+        Ok(Self::from_md128(md))
     }
 }
 
@@ -313,6 +293,176 @@ mod consts {
     pub const PI: F106              = F106 { inner: twofloat::consts::PI };
     pub const SQRT_2: F106          = F106 { inner: twofloat::consts::SQRT_2 };
     pub const TAU: F106             = F106 { inner: twofloat::consts::TAU };
+}
+
+/// 初等関数の計算核
+///
+/// twofloat v0.8.4 の初等関数は相対誤差が 1e-12 ~ 1e-20 程度しかなく、F106 の精度(約32桁)に届かない。
+/// そのため、テーブル参照で引数を小さくしてから、Taylor 展開で計算する。
+/// 展開の高次項は寄与が小さいので、f64 で計算しても精度に影響しない。
+mod kernel {
+    use super::*;
+
+    /// exp のテーブルの分割数: 2^(j/64)
+    const EXP_DIV: usize = 64;
+    /// sin のテーブルの、1周あたりの分割数: sin(2πj/256)
+    const SIN_DIV: usize = 256;
+    /// n = x / (2π/256) が f64 の整数として正確に表せる範囲
+    const SIN_COS_LIMIT: f64 = 1.0e13;
+
+    static EXP_TABLE: Lazy<[TwoFloat; EXP_DIV]> = Lazy::new(|| {
+        std::array::from_fn(|j| {
+            let x = MD::<128>::ln_2() * MD::<128>::from(j) / MD::<128>::from(EXP_DIV);
+            F106::from_md128(x.exp()).inner
+        })
+    });
+
+    static SIN_TABLE: Lazy<[TwoFloat; SIN_DIV]> = Lazy::new(|| {
+        const QUARTER: usize = SIN_DIV / 4;
+        // 0, ±1 になる点で誤差が残らないように、第1象限の値を折り返して使う
+        let quarter: [TwoFloat; QUARTER + 1] = std::array::from_fn(|j| match j {
+            0 => TwoFloat::from(0.0),
+            QUARTER => TwoFloat::from(1.0),
+            _ => {
+                let x = MD::<128>::tau() * MD::<128>::from(j) / MD::<128>::from(SIN_DIV);
+                F106::from_md128(x.sin()).inner
+            },
+        });
+        std::array::from_fn(|j| {
+            let k = j % (SIN_DIV / 2);
+            let v = if k <= QUARTER { quarter[k] } else { quarter[SIN_DIV / 2 - k] };
+            if j < SIN_DIV / 2 { v } else { -v }
+        })
+    });
+
+    /// 1/n! (n = 0..=7)
+    static INV_FACT: Lazy<[TwoFloat; 8]> = Lazy::new(|| {
+        let mut fact = 1.0;
+        std::array::from_fn(|n| {
+            fact *= n.max(1) as f64;
+            TwoFloat::new_div(1.0, fact)
+        })
+    });
+
+    /// 1/n! (n = 7..=13) の f64 近似値
+    const INV_FACT_TAIL: [f64; 7] = [
+        1.0 / 5040.0, 1.0 / 40320.0, 1.0 / 362880.0, 1.0 / 3628800.0,
+        1.0 / 39916800.0, 1.0 / 479001600.0, 1.0 / 6227020800.0,
+    ];
+
+    /// x = (n/64) * ln2 + r となる n と、 exp(r) - 1 を求める. |r| <= ln2 / 128
+    fn exp_reduced(x: TwoFloat) -> (i32, TwoFloat) {
+        const DIV: f64 = EXP_DIV as f64;
+        let n = (x.hi() * (DIV * std::f64::consts::LOG2_E)).round();
+        let r = x - twofloat::consts::LN_2 * (n / DIV);
+
+        let tail = INV_FACT_TAIL.iter().rev().fold(0.0, |acc, c| acc * r.hi() + c);
+        let mut sum = INV_FACT[6] + r.hi() * tail;
+        for c in INV_FACT[1..6].iter().rev() {
+            sum = sum * r + c;
+        }
+        (n as i32, sum * r)
+    }
+
+    /// 2^(n/64) を、 2^(j/64) と 2の指数 k に分ける
+    fn exp_table(n: i32) -> (TwoFloat, i32) {
+        const DIV: i32 = EXP_DIV as i32;
+        (EXP_TABLE[n.rem_euclid(DIV) as usize], n.div_euclid(DIV))
+    }
+
+    pub(super) fn exp(x: F106) -> F106 {
+        let hi = x.inner.hi();
+        // 範囲外と NaN は f64 の exp と同じ結果になる
+        if !(-746.0..=710.0).contains(&hi) {
+            return F106::from_f64(hi.exp());
+        }
+        let (n, em1) = exp_reduced(x.inner);
+        let (t, k) = exp_table(n);
+        F106::from(t + t * em1).mul_pow2(k)
+    }
+
+    /// exp(x) - 1 を、x ~ 0 での桁落ちなしで計算する
+    pub(super) fn exp_m1(x: F106) -> F106 {
+        let hi = x.inner.hi();
+        if !(-100.0..=709.0).contains(&hi) {
+            // -100 以下では exp(x) が F106 の精度以下になる
+            return if hi < 0.0 { -F106::one() } else { exp(x) };
+        }
+        let (n, em1) = exp_reduced(x.inner);
+        if n == 0 {
+            return em1.into();
+        }
+        let (t, k) = exp_table(n);
+        let t = F106::from(t).mul_pow2(k).inner;
+        F106::from((t - 1.0) + t * em1)
+    }
+
+    pub(super) fn ln(x: F106) -> F106 {
+        // f64 の近似値 y から、 ln(x) = y + ln(x * exp(-y)) で補正する
+        let y = x.inner.hi().ln();
+        let e = exp(F106::from_f64(-y));
+        if !y.is_finite() || !e.is_finite() {
+            return F106::from_f64(y);
+        }
+        let d = x.inner * e.inner - 1.0;
+        F106::from(d - 0.5 * d.hi() * d.hi() + y)
+    }
+
+    pub(super) fn sin_cos(x: F106) -> (F106, F106) {
+        let x = x.inner;
+        if !(x.hi().abs() <= SIN_COS_LIMIT) {
+            let (sin, cos) = x.sin_cos();
+            return (sin.into(), cos.into());
+        }
+
+        // x = 2πn/256 + t, |t| <= π/256
+        const DIV: f64 = SIN_DIV as f64;
+        let n = (x.hi() * (DIV / std::f64::consts::TAU)).round();
+        let t = x - twofloat::consts::TAU * (n / DIV);
+        let j = (n as i64).rem_euclid(SIN_DIV as i64) as usize;
+        let (sin_a, cos_a) = (SIN_TABLE[j], SIN_TABLE[(j + SIN_DIV / 4) % SIN_DIV]);
+
+        let c = &INV_FACT_TAIL; // c[i] = 1/(i+7)!
+        let t2 = t * t;
+        let h = t2.hi();
+        // sin(t) = t - t^3/3! + t^5/5! - ...
+        let sum = h * (c[2] - h * (c[4] - h * c[6])) - INV_FACT[7];
+        let sum = (sum * t2 + INV_FACT[5]) * t2 - INV_FACT[3];
+        let sin_t = t + t * t2 * sum;
+        // cos(t) - 1 = -t^2/2! + t^4/4! - ...
+        let sum = h * (c[1] - h * (c[3] - h * c[5])) - INV_FACT[6];
+        let cos_m1 = ((sum * t2 + INV_FACT[4]) * t2 - 0.5) * t2;
+
+        (
+            F106::from(sin_a + (sin_a * cos_m1 + cos_a * sin_t)),
+            F106::from(cos_a + (cos_a * cos_m1 - sin_a * sin_t)),
+        )
+    }
+
+    pub(super) fn sinh_cosh(x: F106) -> (F106, F106) {
+        // e = exp(|x|) - 1, q = 1 - exp(-|x|) として
+        // sinh(|x|) = (e + q) / 2, cosh(x) = 1 + (e - q) / 2
+        let e = exp_m1(x.abs());
+        if !e.is_finite() {
+            return (if x.is_sign_negative() { -e } else { e }, e);
+        }
+        let q = e / (e + F106::one());
+        let sinh = (e + q).inner * 0.5;
+        let cosh = (e - q).inner * 0.5 + 1.0;
+        (F106::from(if x.is_sign_negative() { -sinh } else { sinh }), cosh.into())
+    }
+
+    pub(super) fn atan2(y: F106, x: F106) -> F106 {
+        // f64 の近似値 θ から、 sin(atan2(y, x) - θ) = (y cosθ - x sinθ) / r で補正する
+        let theta = y.inner.hi().atan2(x.inner.hi());
+        let r = y.inner.hi().hypot(x.inner.hi());
+        if theta == 0.0 && y.is_zero() || r == 0.0 || !r.is_finite() {
+            return F106::from_f64(theta);
+        }
+        let (sin, cos) = sin_cos(F106::from_f64(theta));
+        let delta = (y * cos - x * sin).inner.hi() / r;
+        TwoFloat::new_add(theta, delta).into()
+    }
 }
 
 impl Real for F106 {
@@ -374,63 +524,48 @@ impl RealMath for F106 {
 
     // Trigonometric functions
     fn sin(self) -> Self {
-        Self::from(self.inner.sin())
+        kernel::sin_cos(self).0
     }
     fn cos(self) -> Self {
-        Self::from(self.inner.cos())
+        kernel::sin_cos(self).1
     }
     fn tan(self) -> Self {
-        Self::from(self.inner.tan())
+        let (sin, cos) = kernel::sin_cos(self);
+        sin / cos
     }
     fn asin(self) -> Self {
-        Self::from(self.inner.asin())
+        self.atan2(((Self::one() - self) * (Self::one() + self)).sqrt())
     }
     fn acos(self) -> Self {
-        Self::from(self.inner.acos())
+        ((Self::one() - self) * (Self::one() + self)).sqrt().atan2(self)
     }
     fn atan(self) -> Self {
-        Self::from(self.inner.atan())
+        kernel::atan2(self, Self::one())
     }
     fn atan2(self, other: Self) -> Self {
-        Self::from(self.inner.atan2(other.inner))
+        kernel::atan2(self, other)
     }
     fn sin_cos(self) -> (Self, Self) {
-        let (sin, cos) = self.inner.sin_cos();
-        (Self::from(sin), Self::from(cos))
+        kernel::sin_cos(self)
     }
 
     // Hyperbolic functions
     fn sinh(self) -> Self {
-        if self.is_zero() {
-            return self;
-        }
-
-        let exp = self.exp();
-        let exp_neg = (-self).exp();
-        (exp - exp_neg) * Self::from_f64(0.5)
+        kernel::sinh_cosh(self).0
     }
     fn cosh(self) -> Self {
-        let exp = self.exp();
-        let exp_neg = (-self).exp();
-        (exp + exp_neg) * Self::from_f64(0.5)
+        kernel::sinh_cosh(self).1
     }
-    /// - |x| <= 0.5: tanh(x) = sinh(x) / cosh(x)
-    /// - |x| >  0.5: tanh(x) = sgn(x) * (1 - exp(-2|x|)) / (1 + exp(-2|x|))
+    /// tanh(|x|) = (1 - exp(-2|x|)) / (1 + exp(-2|x|))
     fn tanh(self) -> Self {
-        let abs_x = self.abs();
-
-        if abs_x <= Self::from_f64(0.5) {
-            return self.sinh() / self.cosh();
-        }
-
-        let exp = (Self::from_f64(-2.0) * abs_x).exp();
-        let result = (Self::one() - exp) / (Self::one() + exp);
-
-        if self.is_sign_negative() {
-            -result
+        // |x| > 40 では、1 との差が F106 の精度以下になる
+        let result = if self.abs() > Self::from_f64(40.0) {
+            Self::one()
         } else {
-            result
-        }
+            let e = kernel::exp_m1(Self::from_f64(-2.0) * self.abs());
+            -e / (e + Self::from_f64(2.0))
+        };
+        if self.is_sign_negative() { -result } else { result }
     }
     /// - |x| <= 0.5: asinh(x) = x - x^3 / 6 + 3x^5 / 40 - 5x^7 / 112 + ...
     /// - |x| > 0.5: asinh(x) = ln(x + √(x^2 + 1)) = sgn(x) * [ln(|x|) + ln(1 + √(1 + 1/|x|^2))]
@@ -450,29 +585,26 @@ impl RealMath for F106 {
         }
     }
     fn acosh(self) -> Self {
-        Self::from(self.inner.acosh())
+        // ln(x + √(x^2 - 1))
+        (self + ((self - Self::one()) * (self + Self::one())).sqrt()).ln()
     }
     fn atanh(self) -> Self {
-        Self::from(self.inner.atanh())
+        // 0.5 * ln((1 + x)/(1 - x))
+        Self::from_f64(0.5) * ((Self::one() + self) / (Self::one() - self)).ln()
     }
 
     // Exponential and Logarithmic
     fn exp(self) -> Self {
-        if !self.is_finite() {
-            // ! finite の場合は、 TwoFloat の処理に任せる
-            Self::from(self.inner.exp())
-        } else if self.is_sign_negative() {
-            // 負の場合は TwoFloat の精度が低いので、特別処理
-            self.exp_narrowed_range()
-        } else {
-            Self::from(self.inner.exp())
-        }
+        kernel::exp(self)
+    }
+    fn exp_m1(self) -> Self {
+        kernel::exp_m1(self)
     }
     fn ln(self) -> Self {
-        Self::from(self.inner.ln())
+        kernel::ln(self)
     }
     fn log10(self) -> Self {
-        Self::from(self.inner.log10())
+        self.ln() * Self::log10_e()
     }
 
     // Others
@@ -814,6 +946,96 @@ mod precision_tests {
         // exp などでは、x 自体の丸め誤差が |x| 倍に拡大される
         let tolerance = EPSILON * x.to_f64().abs().clamp(1.0, 1e3);
         assert!(error < tolerance, "{name}({:e}): relative error = {error:e}", x.to_f64());
+    }
+
+    #[test]
+    fn exponential_functions() {
+        for scale in [1e-12, 1e-3, 0.05, 1.0, 11.0] {
+            for x in samples(scale) {
+                let m = to_md(x);
+                check("exp", x, x.exp(), m.clone().exp());
+                check("exp_m1", x, x.exp_m1(), m.clone().exp_m1());
+                check("sinh", x, x.sinh(), m.clone().exp_m1() * (M::one() + (-m.clone()).exp()) / M::from(2));
+                check("cosh", x, x.cosh(), m.clone().cosh());
+                check("tanh", x, x.tanh(), {
+                    let e = (m.clone() * M::from(2)).exp_m1();
+                    e.clone() / (e + M::from(2))
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn logarithm() {
+        for scale in [1e-250, 1e-12, 1e-3, 1.0, 1e12, 1e250] {
+            for x in samples(scale).map(|x| x.abs()) {
+                check("ln", x, x.ln(), to_md(x).ln());
+            }
+        }
+    }
+
+    #[test]
+    fn trigonometric_functions() {
+        for scale in [1e-12, 1e-3, 0.05, 1.0, 1e3] {
+            for x in samples(scale) {
+                let m = to_md(x);
+                let (sin, cos) = x.sin_cos();
+                // x 自体の丸め誤差が |x| に比例するので、絶対誤差で比較する
+                let tolerance = EPSILON * x.to_f64().abs().max(1.0);
+                assert!((to_md(sin) - m.clone().sin()).abs().to_f64() < tolerance, "sin({:e})", x.to_f64());
+                assert!((to_md(cos) - m.cos()).abs().to_f64() < tolerance, "cos({:e})", x.to_f64());
+            }
+        }
+        for j in -4..=4 {
+            let (sin, cos) = (F106::frac_pi_2() * F106::from_f64(j as f64)).sin_cos();
+            let expected = [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)][(j as i32).rem_euclid(4) as usize];
+            assert!((sin.to_f64() - expected.0).abs() < 1e-31 && (cos.to_f64() - expected.1).abs() < 1e-31);
+        }
+    }
+
+    #[test]
+    fn inverse_trigonometric_functions() {
+        for scale in [1e-9, 1e-2, 1.0, 1e9] {
+            for x in samples(scale) {
+                check("atan", x, x.atan(), to_md(x).atan());
+                for y in [-3.1, 0.7, 1e5] {
+                    let y = F106::from_f64(y);
+                    check("atan2", x, y.atan2(x), to_md(y).atan2(to_md(x)));
+                }
+            }
+        }
+        for x in samples(0.049) {
+            check("asin", x, x.asin(), to_md(x).asin());
+            check("acos", x, x.acos(), to_md(x).acos());
+        }
+    }
+
+    #[test]
+    fn atan2_on_axes() {
+        for (y, x) in [(0.0, 1.0), (0.0, -1.0), (-0.0, -1.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 0.0),
+                       (f64::INFINITY, 1.0), (1.0, f64::NEG_INFINITY)] {
+            let actual = F106::from_f64(y).atan2(F106::from_f64(x));
+            assert_eq!(actual.to_f64(), y.atan2(x), "atan2({y}, {x})");
+        }
+        assert_eq!(F106::from_f64(0.0).atan2(F106::from_f64(-1.0)), F106::pi());
+        assert!(F106::from_f64(f64::NAN).atan2(F106::one()).to_f64().is_nan());
+    }
+
+    #[test]
+    fn special_values_match_f64() {
+        let same = |name: &str, x: f64, a: F106, b: f64| {
+            assert!(a.inner.hi() == b || a.inner.hi().is_nan() && b.is_nan(), "{name}({x}): {} != {b}", a.inner.hi());
+        };
+        for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 0.0, 1e4, -1e4] {
+            let v = F106::from_f64(x);
+            same("exp", x, v.exp(), x.exp());
+            same("exp_m1", x, v.exp_m1(), x.exp_m1());
+            same("ln", x, v.ln(), x.ln());
+            same("sinh", x, v.sinh(), x.sinh());
+            same("cosh", x, v.cosh(), x.cosh());
+            same("tanh", x, v.tanh(), x.tanh());
+            same("1/x", x, F106::one() / v, 1.0 / x);
+        }
     }
 
     /// 桁数の少ない小数も、F106 の精度で読み込めること

@@ -82,6 +82,9 @@ pub(crate) trait RealMath: Real + Num + std::ops::Neg<Output = Self>
     /// Returns the exponential function of the value.
     fn exp(self) -> Self;
 
+    /// Returns `exp(self) - 1`, accurate also near zero.
+    fn exp_m1(self) -> Self;
+
     /// Returns the natural logarithm of the value.
     fn ln(self) -> Self;
 
@@ -128,6 +131,7 @@ impl RealMath for f64 {
     fn atanh(self) -> Self { self.atanh() }
 
     fn exp(self) -> Self { self.exp() }
+    fn exp_m1(self) -> Self { self.exp_m1() }
     fn ln(self) -> Self { self.ln() }
     fn log10(self) -> Self { self.log10() }
 

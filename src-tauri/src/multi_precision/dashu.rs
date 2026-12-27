@@ -928,6 +928,10 @@ impl <const N: usize> RealMath for MD<N> {
         Self::ctx().exp(self.value.repr(), None)
             .expect("Failed to exp").value().into()
     }
+    fn exp_m1(self) -> Self {
+        Self::ctx().exp_m1(self.value.repr(), None)
+            .expect("Failed to exp_m1").value().into()
+    }
     fn ln(self) -> Self {
         Self::ctx().ln(self.value.repr(), None)
             .expect("Failed to ln").value().into()
