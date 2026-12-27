@@ -305,45 +305,33 @@ fn fill_in_the_rest(buffer: &mut [u16], width: u32, height: u32)
     }
 }
 
-fn create_split_infos<C>(info: &CalcInfo<C>, task_num: usize, is_horizontal_split: bool) -> Vec<CalcInfo<C>>
+/// # 長さ len を task_num 個にほぼ均等に分割し、(開始位置, 長さ) を返す
+fn split_evenly(len: u32, task_num: u32) -> impl Iterator<Item = (u32, u32)> {
+    let (base, rest) = (len / task_num, len % task_num);
+    (0..task_num).map(move |i| (base * i + i.min(rest), base + u32::from(i < rest)))
+}
+
+fn create_split_infos<C>(info: &CalcInfo<C>, task_num: u32, is_horizontal_split: bool) -> Vec<CalcInfo<C>>
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     let x = info.start.x as u32;
     let y = info.start.y as u32;
-    let mut infos = Vec::with_capacity(task_num);
+    let len = if is_horizontal_split { info.width } else { info.height };
 
-    if is_horizontal_split {
-        let dw = info.width / task_num as u32;
-        for i in 0..task_num as u32 {
-            let x = x + dw * i;
-            let w = if i as usize == (task_num - 1) {
-                info.width - (dw * i)
+    split_evenly(len, task_num)
+        .map(|(offset, len)| {
+            let (x, y, w, h) = if is_horizontal_split {
+                (x + offset, y, len, info.height)
             } else {
-                dw
+                (x, y + offset, info.width, len)
             };
-            infos.push(CalcInfo::new(
-                x, y, w, info.height, info.max_itr, info.size.clone(), info.center.clone(), info.range.clone(),
+            CalcInfo::new(
+                x, y, w, h, info.max_itr, info.size.clone(), info.center.clone(), info.range.clone(),
                 info.newton.clone(), info.coeff.clone(),
-            ));
-        }
-    } else {
-        let dh = info.height / task_num as u32;
-        for i in 0..task_num as u32 {
-            let y = y + dh * i;
-            let h = if i as usize == (task_num - 1) {
-                info.height - (dh * i)
-            } else {
-                dh
-            };
-            infos.push(CalcInfo::new(
-                x, y, info.width, h, info.max_itr, info.size.clone(), info.center.clone(), info.range.clone(),
-                info.newton.clone(), info.coeff.clone(),
-            ));
-        }
-    }
-
-    infos
+            )
+        })
+        .collect()
 }
 
 fn calc_rect_parallel<C>(info: &CalcInfo<C>) -> Vec<u16>
@@ -371,7 +359,7 @@ where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
     const TASKS_RATE: usize = 8; // フラクタルは場所によって計算コストが大幅に異なるので、タスクを細かく分割するように補正をかける
-    let n = (rayon::current_num_threads() * TASKS_RATE).max(1);
+    let n = (rayon::current_num_threads() * TASKS_RATE).max(1) as u32;
     let w = info.width as usize;
     let h = info.height as usize;
 
@@ -411,6 +399,19 @@ mod tests {
     use super::*;
     use num_complex::Complex;
     use num_traits::One;
+
+    #[test]
+    fn split_evenly_covers_whole_range() {
+        for (len, n) in [(512, 192), (512, 64), (7, 7), (1, 1), (100, 3)] {
+            let mut next = 0;
+            for (start, size) in split_evenly(len, n) {
+                assert_eq!(start, next);
+                assert!(size == len / n || size == len / n + 1);
+                next += size;
+            }
+            assert_eq!(next, len);
+        }
+    }
 
     #[test]
     fn is_same_handles_extreme_magnitudes() {
