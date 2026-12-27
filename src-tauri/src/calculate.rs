@@ -693,8 +693,8 @@ fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
     rgba.par_chunks_mut(CHUNK * 4)
         .zip(buffer.par_chunks(CHUNK))
         .for_each(|(rgba, iters)| {
-            for (pixel, &iter) in rgba.chunks_exact_mut(4).zip(iters) {
-                pixel.copy_from_slice(&colors[usize::from(iter.min(max_iter))]);
+            for (pixel, &iter) in rgba.as_chunks_mut().0.iter_mut().zip(iters) {
+                *pixel = colors[usize::from(iter.min(max_iter))];
             }
         });
     rgba
