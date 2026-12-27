@@ -39,7 +39,8 @@ function push(map, key, value) {
 }
 
 function loadLicenses() {
-    const json = execFileSync('cargo', ['about', 'generate', '--fail', '--format', 'json'], {
+    // ビルドで使うバージョンと一致させるため、Cargo.lock が Cargo.toml と食い違う場合は失敗させる
+    const json = execFileSync('cargo', ['about', 'generate', '--locked', '--fail', '--format', 'json'], {
         cwd: CRATE_DIR,
         encoding: 'utf8',
         maxBuffer: 1 << 28,

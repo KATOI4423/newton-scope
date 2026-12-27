@@ -44,7 +44,7 @@ jobs:
                     lld \
                     pkg-config \
 
-            # Cargo.lock を管理していないので、実際にビルドするバージョンに合わせて作り直す
+            # 依存 crate の変更時に更新を忘れても、配布するアプリと食い違わないように作り直す
             - name: generate third party licenses
               run: |
                 cargo install cargo-about --locked --version 0.9.3 --features cli
