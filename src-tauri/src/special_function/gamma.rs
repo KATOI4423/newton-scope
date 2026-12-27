@@ -799,6 +799,22 @@ pub(crate) trait Digamma {
     fn digamma(&self) -> Self;
 }
 
+/// cot(z)
+///
+/// 虚部が大きい場合は sin と cos がオーバーフローするので、極限値 ∓i を返す
+fn cot<T: RealMath>(z: Complex<T>) -> Complex<T> {
+    // exp(-2 * 40) ~ 1e-35 なので、F106 でも極限値との差は無視できる
+    const IM_LIMIT: f64 = 40.0;
+    if z.im > T::from_f64(IM_LIMIT) {
+        return Complex::new(T::zero(), -T::one());
+    } else if z.im < T::from_f64(-IM_LIMIT) {
+        return Complex::new(T::zero(), T::one());
+    }
+
+    let (sin, cos) = ComplexMath::sin_cos(z);
+    cos / sin
+}
+
 impl Digamma for Complex<f64> {
     fn digamma(&self) -> Self {
         const ASYMPTOTIC_THRESHOLD: f64 = 10.0;
@@ -855,7 +871,7 @@ impl Digamma for Complex<f64> {
         }
         if flag.contains(DiggammaFlag::REFLECTION) {
             // 相反公式
-            s -= std::f64::consts::PI / (std::f64::consts::PI * self).tan();
+            s -= std::f64::consts::PI * cot(std::f64::consts::PI * self);
         }
 
         s
@@ -1081,8 +1097,7 @@ impl Digamma for Complex<F106> {
         if flag.contains(DiggammaFlag::REFLECTION) {
             // 相反公式
             let pi = Self::from(F106::pi());
-            let piz = pi * self;
-            s -= pi * piz.cos() / piz.sin();
+            s -= pi * cot(pi * self);
         }
 
         s
@@ -1281,7 +1296,7 @@ mod digamma_f106_tests {
             let piz = pi * z;
             let cos_piz = piz.cos();
             let sin_piz = piz.sin();
-            let reflection_term = pi * cos_piz / sin_piz;
+            let reflection_term = pi * (cos_piz / sin_piz);
 
             record_f106(trace, format!("{prefix}.reflection.piz"), &piz);
             record_f106(trace, format!("{prefix}.reflection.cos"), &cos_piz);
@@ -1733,5 +1748,23 @@ mod digamma_f106_tests {
         let diff = lhs - rhs;
 
         assert_complex_close(diff, Complex::zero(), EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+
+    fn c(re: f64, im: f64) -> Complex<F106> {
+        Complex::new(F106::from_f64(re), F106::from_f64(im))
+    }
+
+    #[test]
+    fn digamma_is_finite_for_large_imaginary_part() {
+        for im in [300.0, -300.0, 1e5] {
+            assert!(Complex::new(-2.5, im).digamma().is_finite(), "{im}");
+            let value = c(-2.5, im).digamma();
+            assert!(value.re.is_finite() && value.im.is_finite(), "{im}");
+        }
     }
 }
