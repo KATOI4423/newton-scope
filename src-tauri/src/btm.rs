@@ -154,6 +154,16 @@ where
     }
 }
 
+/// # 実部または虚部が NaN かどうかを判定する
+#[inline]
+fn is_nan<C>(z: &C) -> bool
+where
+    C: ComplexNum<Real: RealMath>,
+{
+    let is_nan = |x: C::Real| x.partial_cmp(&x).is_none();
+    is_nan(z.re()) || is_nan(z.im())
+}
+
 fn calc_escape_time<C>(
     z: C, a: &C,
     newton: &CompiledFormulas<C, ARITY, 2>, scratch: &mut Scratch<C>,
@@ -170,6 +180,9 @@ where
 
         if is_same(&z1, &z2, epsilon.clone()) {
             return n;
+        }
+        if is_nan(&z2) {
+            break; // 以降も NaN のままで、収束しない
         }
 
         z1 = z2;
