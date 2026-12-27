@@ -757,7 +757,7 @@ impl <const N: usize> RealMath for MD<N> {
     ///
     /// 1. 引数縮小:
     ///  - |x| > 1 なら atan(x) = π/2 - atan(1/x).
-    ///  - |x| > tan(π/8) なら atan9x) = π/4 + atan((x-1)/(x+1)).
+    ///  - |x| > tan(π/8) なら atan(x) = π/4 + atan((x-1)/(x+1)).
     ///    これで |r| <= tan(π/8) ~ 0.414 に収める.
     ///
     /// 2. Taylor 級数: atan(r) = r - r^3 / 3 + r^5 / 5 - ...
