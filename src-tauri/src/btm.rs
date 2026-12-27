@@ -128,14 +128,18 @@ where
     z - if a.is_one() { step } else { step * a }
 }
 
-/// # |lhs - rhs| / |lhs| < relative_error かどうかを判定する (両方が 0 とみなせる場合も true)
+/// # |lhs - rhs| / max(|lhs|, 1e-16) < relative_error かどうかを判定する
+///
+/// 0 に収束するときは、相対誤差だけでは、値が丸め誤差で 0 になるまで収束と判定されず、
+/// 反復回数が計算精度によって変わる。そのため、|lhs| に下限を設ける
 #[inline]
 fn is_same<C>(lhs: &C, rhs: &C, relative_error: C::Real) -> bool
 where
     C: ComplexNum<Real: RealMath + Send + Sync> + Div<Output = C> + Send + Sync + 'static,
 {
-    // 2乗してもオーバーフロー・アンダーフローしない範囲
-    const NORM_SQR_MIN: f64 = 1.0e-280;
+    // |lhs| の下限の2乗。大きくすると 0 に近い根を区別できず、小さくすると f64 の丸め誤差の影響を受ける
+    const NORM_SQR_MIN: f64 = 1.0e-32;
+    // 2乗してもオーバーフローしない範囲
     const NORM_SQR_MAX: f64 = 1.0e+280;
     let norm_sqr = |z: &C| z.re() * z.re() + z.im() * z.im();
 
@@ -143,12 +147,10 @@ where
 
     // 除算と平方根は重いので、可能なら2乗のまま比較する
     let lhs_norm = norm_sqr(lhs);
-    if lhs_norm <= C::Real::from_f64(NORM_SQR_MIN) {
-        // どちらも極小なら 0 に収束したとみなす
-        // 相対誤差で比較すると、0 の直前の非正規化数で反復が止まったときに、収束と判定されない
-        norm_sqr(rhs) <= C::Real::from_f64(NORM_SQR_MIN)
-    } else if lhs_norm < C::Real::from_f64(NORM_SQR_MAX) {
-        norm_sqr(&delta) < relative_error.clone() * relative_error * lhs_norm
+    let min = C::Real::from_f64(NORM_SQR_MIN);
+    let scale = if lhs_norm < min { min } else { lhs_norm };
+    if scale < C::Real::from_f64(NORM_SQR_MAX) {
+        norm_sqr(&delta) < relative_error.clone() * relative_error * scale
     } else {
         delta.abs() < relative_error * lhs.clone().abs()
     }
@@ -472,12 +474,15 @@ mod tests {
     #[test]
     fn is_same_handles_extreme_magnitudes() {
         let c = |re: f64| Complex::new(re, 0.0);
-        for scale in [1e-130, 1.0, 1e150, 1e300] {
+        for scale in [1e-15, 1.0, 1e150, 1e300] {
             assert!(is_same(&c(scale), &c(scale * 1.00001), 1e-4), "{scale}");
             assert!(!is_same(&c(scale), &c(scale * 1.001), 1e-4), "{scale}");
         }
         assert!(is_same(&c(0.0), &c(0.0), 1e-4));
         assert!(is_same(&c(1e-323), &c(5e-324), 1e-4));
+        // 1e-16 より十分小さい値は、どれも 0 とみなす
+        assert!(is_same(&c(1e-27), &c(0.0), 1e-4));
+        assert!(!is_same(&c(1e-17), &c(0.0), 1e-4));
         assert!(!is_same(&c(1e-323), &c(1e-3), 1e-4));
         assert!(!is_same(&c(0.0), &c(1.0), 1e-4));
         assert!(!is_same(&c(1.0), &c(f64::NAN), 1e-4));
@@ -543,6 +548,32 @@ mod tests {
         assert!(is_identical(&c(-0.0, 2.0), &c(-0.0, 2.0)));
         assert!(!is_identical(&c(1.0, 0.0), &c(1.0, -0.0)));
         assert!(!is_identical(&c(1.0, 0.0), &c(1.0, f64::EPSILON)));
+    }
+
+    /// 根が 0 の場合も、反復回数が計算精度によって変わらないこと
+    #[test]
+    fn escape_time_at_zero_root_does_not_depend_on_precision() {
+        use crate::multi_precision::{ComplexF106, F106};
+
+        const MAX_ITR: u16 = 200;
+        // 0 への収束の速さが異なる数式 (1次, 2次, 3次)
+        for formula in ["z^3", "z^2 - z", "sin(z)"] {
+            let lo = formulac::Builder::<Complex<f64>, ARITY>::new(formula, ["z"])
+                .compile_with_derivative_fused("z").unwrap();
+            let hi = formulac::Builder::<ComplexF106, ARITY>::new(formula, ["z"])
+                .compile_with_derivative_fused("z").unwrap();
+            let (mut lo_scratch, mut hi_scratch) = (lo.new_scratch(), hi.new_scratch());
+
+            for i in 0..21 * 21 {
+                let (re, im) = ((i % 21) as f64 / 25.0 - 0.41, (i / 21) as f64 / 25.0 - 0.39);
+                let z = ComplexF106::from_parts(F106::from_f64(re), F106::from_f64(im));
+                assert_eq!(
+                    calc_escape_time(Complex::new(re, im), &Complex::one(), &lo, &mut lo_scratch, MAX_ITR),
+                    calc_escape_time(z, &ComplexF106::one(), &hi, &mut hi_scratch, MAX_ITR),
+                    "{formula} at ({re}, {im})",
+                );
+            }
+        }
     }
 
     /// 根が 0 の場合も、F106 で収束と判定されること
