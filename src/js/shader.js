@@ -8,6 +8,7 @@ let uniforms = {};
 const texture = {
     front: null,
     back:  null,
+    colors: null, // 反復回数ごとの色
 };
 const fbo = {
     read: null,
@@ -131,8 +132,10 @@ function initTexture() {
 
     if (texture.front) gl.deleteTexture(texture.front);
     if (texture.back) gl.deleteTexture(texture.back);
+    if (texture.colors) gl.deleteTexture(texture.colors);
     texture.front = createTextureObject();
     texture.back = createTextureObject();
+    texture.colors = createTextureObject();
 
     gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
@@ -140,6 +143,13 @@ function initTexture() {
 
     uniforms.u_tex = gl.getUniformLocation(program, "u_tex");
     gl.uniform1i(uniforms.u_tex, 0);
+
+    // 色の表は、反復回数とは別のテクスチャユニットに割り当てたままにする
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, texture.colors);
+    uniforms.u_colors = gl.getUniformLocation(program, "u_colors");
+    gl.uniform1i(uniforms.u_colors, 1);
+    gl.activeTexture(gl.TEXTURE0);
 
     // 描写毎にu_shift_offsetの値が変わるので、値の設定はrenderFrameに任せる
     uniforms.u_shift_offset = gl.getUniformLocation(program, "u_shift_offset");
@@ -202,14 +212,16 @@ export function updateTexture(data, width, height, x = 0, y = 0) {
 }
 
 /**
- * 最大反復回数をシェーダに更新
- * @param {number} maxIter 最大反復回数
- * @returns {void}
+ * 反復回数に割り当てる色を、現在の設定に合わせて更新する. 画面は描画し直さない
+ * @returns {Promise<void>}
  */
-export function updateMaxIter(maxIter) {
+export async function updateColorTable() {
     if (!gl) return;
-    uniforms.u_max_iter = gl.getUniformLocation(program, "u_max_iter");
-    gl.uniform1f(uniforms.u_max_iter, maxIter);
+    const colors = new Uint8Array(toArrayBuffer(await invoke("get_color_table")));
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, colors.length / 4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, colors);
+    gl.activeTexture(gl.TEXTURE0);
 }
 
 /**
@@ -312,15 +324,22 @@ function slideCopyTexture(size, pixelDx, pixelDy) {
 }
 
 /**
+ * Rust から受け取ったバイト列を ArrayBuffer にそろえる
+ * @param {ArrayBuffer | number[]} data
+ * @returns {ArrayBuffer}
+ */
+function toArrayBuffer(data) {
+    // 通常は ArrayBuffer だが、IPCがpostMessageにフォールバックした場合は、バイト値の配列になることがある
+    return (data instanceof ArrayBuffer) ? data : Uint8Array.from(data).buffer;
+}
+
+/**
  * 矩形領域の反復回数を計算する
  * @param {{x: number, y: number, w: number, h: number}} rect 計算する矩形領域
  * @returns {Promise<Uint16Array>}
  */
 async function fetchTile(rect) {
-    const data = await invoke("render_tile", rect);
-    // 通常は ArrayBuffer だが、IPCがpostMessageにフォールバックした場合は、バイト値の配列になることがある
-    const buffer = (data instanceof ArrayBuffer) ? data : Uint8Array.from(data).buffer;
-    return new Uint16Array(buffer);
+    return new Uint16Array(toArrayBuffer(await invoke("render_tile", rect)));
 }
 
 /** texture.front と texture.back を入れ替える (Ping-Pong) */
@@ -397,14 +416,13 @@ function renderFrame(shiftX = 0.0, shiftY = 0.0) {
  */
 export async function initGLSetup() {
     const texSize = await invoke("get_default_size");
-    const maxIter = await invoke("get_default_max_iter");
 
     await initGL("fractal", "/glsl/vertex.glsl", "/glsl/fragment.glsl");
     createQuad();
 
     initTexture();
     resizeTexture(texSize);
-    updateMaxIter(maxIter);
+    await updateColorTable();
 
     await updateTile(0, 0);
 }

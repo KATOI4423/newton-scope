@@ -3,7 +3,7 @@
 import {
     initGLSetup,
     resizeTexture,
-    updateMaxIter,
+    updateColorTable,
     updateViewport,
     updateTile,
 } from "./shader.js";
@@ -136,7 +136,7 @@ async function applyDefault() {
     elements.presetSize.value = defaultSize;
 
     syncMaxIterInputs(defaultMaxIter);
-    updateMaxIter(defaultMaxIter);
+    await updateColorTable();
     state.prevMaxIter = defaultMaxIter;
 
     elements.zoomSpeed.value = DEFAULT_ZOOM_SPEED;
@@ -492,7 +492,7 @@ async function innerSetMaxIter(value) {
 
     try {
         await invoke("set_max_iter", { maxIter: value });
-        updateMaxIter(value);
+        await updateColorTable();
         await withSpinner(async () => updateTile(state.size, state.size));
         state.prevMaxIter = value;
     } catch (error) {
@@ -616,7 +616,7 @@ async function importPng(path) {
     elements.presetSize.value = size;
     setSize(size);
 
-    syncMaxIterInputs(maxIter); updateMaxIter(maxIter); state.prevMaxIter = maxIter;
+    syncMaxIterInputs(maxIter); await updateColorTable(); state.prevMaxIter = maxIter;
     elements.precision.textContent = precision;
     elements.center.textContent = center;
     elements.scale.textContent = scale;

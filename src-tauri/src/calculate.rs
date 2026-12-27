@@ -21,6 +21,7 @@ use crate::btm::{
     self,
     Rect,
 };
+use crate::color::color_table;
 use crate::multi_precision::{
     CalcComplex,
     F106,
@@ -525,6 +526,13 @@ pub fn set_max_iter(max_iter: u16) {
     with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_max_iter(max_iter))
 }
 
+/// 現在の設定で、反復回数 0..=max_iter に割り当てる色を、RGBA の順に並べて返す
+#[tauri::command]
+pub fn get_color_table() -> Response {
+    let max_iter = with_fractal!(&*FRACTAL.lock().unwrap(), f => f.max_iter());
+    Response::new(color_table(max_iter).into_flattened())
+}
+
 #[tauri::command]
 pub fn set_size(size: u16) {
     let mut fractal = FRACTAL.lock().unwrap();
@@ -614,29 +622,11 @@ fn to_le_bytes(data: &[u16]) -> Vec<u8> {
     data.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-fn jet(t: f64) -> [u8; 4] {
-    const MIN: f64 = 0.0;
-    const MAX: f64 = 1.0;
-    let t = t.clamp(MIN, MAX);
-    let r = (1.5 - (4.0 * t - 3.0).abs()).clamp(MIN, MAX);
-    let g = (1.5 - (4.0 * t - 2.0).abs()).clamp(MIN, MAX);
-    let b = (1.5 - (4.0 * t - 1.0).abs()).clamp(MIN, MAX);
-
-    [
-        (r * u8::MAX as f64) as u8,
-        (g * u8::MAX as f64) as u8,
-        (b * u8::MAX as f64) as u8,
-        u8::MAX, // Alphaは常に1.0
-    ]
-}
-
 fn apply_color_map(buffer: Vec<u16>, max_iter: u16) -> Vec<u8> {
     const CHUNK: usize = 1 << 16; // 1タスクで処理するピクセル数
 
     // 反復回数は高々 max_iter 通りなので、色を先に計算しておく
-    let colors: Vec<[u8; 4]> = (0..=max_iter)
-        .map(|iter| jet(iter as f64 / max_iter as f64))
-        .collect();
+    let colors = color_table(max_iter);
 
     let mut rgba = vec![0; buffer.len() * 4];
     rgba.par_chunks_mut(CHUNK * 4)
@@ -940,14 +930,15 @@ mod tests {
         assert_eq!(bytes.len(), 8 * 4 * 2);
     }
 
-    /// 色の表を引いた結果が、ピクセルごとに計算した色と一致すること
+    /// ピクセルごとに、反復回数に対応する色が並ぶこと
     #[test]
-    fn color_map_matches_jet() {
+    fn color_map_follows_color_table() {
         for max_iter in [1, 64, 4096] {
             // 複数のチャンクにまたがり、max_iter を超える値も含むデータ
             let buffer: Vec<u16> = (0..150_000u32).map(|i| (i % (u32::from(max_iter) + 3)) as u16).collect();
+            let colors = color_table(max_iter);
             let expected: Vec<u8> = buffer.iter()
-                .flat_map(|&iter| jet(f64::from(iter) / f64::from(max_iter)))
+                .flat_map(|&iter| colors[usize::from(iter.min(max_iter))])
                 .collect();
             assert!(apply_color_map(buffer, max_iter) == expected, "max_iter = {max_iter}");
         }
@@ -983,8 +974,9 @@ mod tests {
         // 画像は上端が先頭で、計算結果は下端が先頭になっている
         let size = usize::from(SIZE);
         let data = Fractal::F64(loaded).render(&Rect { x: 0, y: 0, width: SIZE.into(), height: SIZE.into() });
+        let colors = color_table(MAX_ITER);
         let expected: Vec<u8> = data.chunks(size).rev().flatten()
-            .flat_map(|&iter| jet(f64::from(iter) / f64::from(MAX_ITER)))
+            .flat_map(|&iter| colors[usize::from(iter)])
             .collect();
         assert_eq!(pixels, expected);
     }

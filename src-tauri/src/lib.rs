@@ -1,5 +1,6 @@
 mod calculate;
 mod btm;
+mod color;
 mod multi_precision;
 mod newton;
 mod orbit_skip;
@@ -26,6 +27,7 @@ pub fn run() {
       calculate::get_center_str,
       calculate::get_scale_str,
       calculate::get_size,
+      calculate::get_color_table,
       calculate::move_view,
       calculate::zoom_view,
       calculate::render_tile,
