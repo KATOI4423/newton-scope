@@ -56,9 +56,10 @@ pub(crate) trait Zeta: Sized {
 /// (ζ(s), ζ'(s))
 type Pair<T> = (Complex<T>, Complex<T>);
 
-/// Euler-Maclaurin 展開を使う |Im(s)| の上限
+/// Euler-Maclaurin 展開と Riemann-Siegel 公式を使う |Im(s)| の上限
 ///
-/// 計算量が |Im(s)| に比例するので、ニュートン法で遠くに飛んだ点の計算が終わらなくなるのを防ぐ
+/// Euler-Maclaurin 展開の計算量は |Im(s)| に比例するので、ニュートン法で遠くに飛んだ点の計算が終わらなくなるのを防ぐ.
+/// 補正が必要な範囲で NaN になる境目を精度によらずそろえるために、f64 だけで使う Riemann-Siegel 公式も同じ範囲にする
 const MAX_SERIES_IM: f64 = 1.0e5;
 
 /// 級数 Σ n^-s の項数の上限. |Im(s)| <= MAX_SERIES_IM なら、F512 でも 10 万項に収まる
@@ -82,7 +83,7 @@ static SMALLEST_FACTORS: Lazy<Vec<u32>> = Lazy::new(|| {
 
 /// Euler-Maclaurin 展開の補正項の数の目安: min(base + growth * √|Im(s)|, max)
 ///
-/// 級数の項数との合計の計算量が小さくなるように、計算時間を測って精度ごとに決める. max は BERNOULLI の項数以下にすること
+/// 級数の項数との合計の計算量が小さくなるように、計算時間を測って精度ごとに決める
 struct CorrectionTerms {
     base: f64,
     growth: f64,
@@ -99,14 +100,14 @@ struct Constants<T> {
     corrections: Vec<T>,
 }
 
-impl<T: Asymptotic> Constants<T> {
+impl<T: ZetaReal> Constants<T> {
     fn new() -> Self {
         /// 対数を保持しておく整数の数. |Im(s)| が大きくない限り、級数の項数はこれより少ない
         const LN_COUNT: usize = 1024;
 
         // (2k - 1)!
         let mut factorial = Wide::one();
-        let corrections = BERNOULLI.iter().enumerate()
+        let corrections: Vec<T> = BERNOULLI.iter().enumerate()
             .map(|(i, &bernoulli)| {
                 if i > 0 {
                     factorial *= Wide::from_f64((2 * i * (2 * i + 1)) as f64);
@@ -114,6 +115,8 @@ impl<T: Asymptotic> Constants<T> {
                 convert_real(&(bernoulli / factorial))
             })
             .collect();
+        // 収束するまでに、目安の max より数項多く必要になることがある
+        debug_assert!(T::CORRECTION_TERMS.max + 10.0 <= corrections.len() as f64);
         Self {
             bits: 2.0 - T::EPSILON.log2(),
             ln: (0..LN_COUNT).map(|n| T::from_f64(n as f64).ln()).collect(),
@@ -386,7 +389,7 @@ mod table {
     const COLUMNS: usize = (MAX_RE - MIN_RE + 1) as usize;
     const ROWS: usize = MAX_IM as usize + 1;
 
-    /// 展開の項数
+    /// 展開の項数. 正方形の隅でも、誤差が ζ(s) ・ ζ'(s) の大きさの 1e-14 倍程度に収まるように、実測で決めた
     const TERMS: usize = 24;
 
     /// 正方形の中心で展開した ζ(s)
@@ -434,7 +437,7 @@ mod table {
         /// # 中心から w だけ離れた点での、多項式の値と導関数を求める
         #[inline]
         fn evaluate(&self, w: C64) -> Pair<f64> {
-            /// 中心に近い点で使う、(|w|^2 の上限, 項数)
+            /// 中心に近い点で使う、(|w|^2 の上限, 項数). TERMS と同じ基準で決めた
             const FEWER_TERMS: [(f64, usize); 2] = [(0.04, 15), (0.2, 20)];
 
             // a * w + b
@@ -504,7 +507,8 @@ fn is_identical<C: CalcComplex>(lhs: &C, rhs: &C) -> bool {
         && lhs.im().is_sign_negative() == rhs.im().is_sign_negative()
 }
 
-/// 結果を保持する引数の数. 1つの数式に現れる、引数の異なるゼータ関数の数として想定する上限
+/// 結果を保持する引数の数. 1つの数式に現れる、引数の異なるゼータ関数の数として想定する上限.
+/// これを超えると、ζ'(s) を求める前に古い結果が上書きされ、保持する効果がなくなる
 const RECENT_CAPACITY: usize = 4;
 
 /// # 最近の引数と、その (ζ(s), ζ'(s))

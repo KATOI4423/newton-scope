@@ -33,10 +33,10 @@ const MIN_IM: f64 = 300.0;
 /// この公式を使う |Re(s) - 1/2| の上限. これより外側では、級数の直接和のほうが速い
 const MAX_RE_OFFSET: f64 = 10.0;
 
-/// 1 / NODES の間隔で、積分の値を表にする
+/// 1 / NODES の間隔で、積分の値を表にする. 鞍点に近い点で展開するほど、補正の項数が少なくて済む
 const NODES: usize = 32;
 
-/// 補正の項数の上限. |Im(s)| >= MIN_IM なら、これより少ない項数で収束する
+/// 補正の項数の上限. MIN_IM と MAX_RE_OFFSET の範囲では、実測で最大 55 項で収束する. 範囲を広げる場合は見直すこと
 const MOMENTS: usize = 56;
 
 /// # I_m(q) = e^(πiq^2) ∫_(-q↙1-q) z^m e^(2πiz^2) / (2i sin π(z + q)) dz (m = 0, 1, ...)
@@ -131,6 +131,7 @@ pub(super) fn zeta_from_riemann_siegel(s: C64) -> Option<Pair<f64>> {
 fn zeta_upper_half(s: C64) -> Pair<f64> {
     /// 級数の項数の上限. √(MAX_SERIES_IM / 2π) より大きい値
     const MAX_COUNT: usize = 127;
+    const _: () = assert!((MAX_COUNT * MAX_COUNT) as f64 * TAU > MAX_SERIES_IM);
 
     // 被積分関数の鞍点は √(t / 2π) にある. 積分を表にした点のうち、最も近い点 x0 = n + j / NODES で展開する
     let saddle = (s.im / TAU).sqrt();
