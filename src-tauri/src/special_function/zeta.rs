@@ -54,9 +54,9 @@ type Pair<T> = (Complex<T>, Complex<T>);
 /// Euler-Maclaurin 展開を使う |Im(s)| の上限
 ///
 /// 計算量が |Im(s)| に比例するので、ニュートン法で遠くに飛んだ点の計算が終わらなくなるのを防ぐ
-const MAX_IM: f64 = 1.0e5;
+const MAX_SERIES_IM: f64 = 1.0e5;
 
-/// 級数 Σ n^-s の項数の上限. |Im(s)| <= MAX_IM なら、F512 でも 9 万項程度に収まる
+/// 級数 Σ n^-s の項数の上限. |Im(s)| <= MAX_SERIES_IM なら、F512 でも 10 万項に収まる
 const MAX_TERMS: usize = 1 << 17;
 
 /// n の最小の素因数. n が素数なら 0
@@ -77,7 +77,7 @@ static SMALLEST_FACTORS: Lazy<Vec<u32>> = Lazy::new(|| {
 
 /// Euler-Maclaurin 展開の補正項の数の目安: min(base + growth * √|Im(s)|, max)
 ///
-/// 級数の項数との合計の計算量が小さくなるように、精度ごとに決める
+/// 級数の項数との合計の計算量が小さくなるように、計算時間を測って精度ごとに決める. max は BERNOULLI の項数以下にすること
 struct CorrectionTerms {
     base: f64,
     growth: f64,
@@ -174,20 +174,21 @@ fn choose_series<T: ZetaReal>(re: f64, im: f64) -> Option<Series> {
 
     let bits = T::constants().bits;
 
-    // k 個の補正項の次の項は 2 |s (s + 1) ... (s + 2k)| / (2πn)^2k 程度なので、
+    // k 個の補正項の次の項は 2 |s (s + 1) ... (s + 2k)| / (2πn)^2k より小さいので、
     // |s|, |s + 1|, ... の2乗平均平方根を使って、この値が 2^-bits になる n を求める
     let CorrectionTerms { base, growth, max } = T::CORRECTION_TERMS;
     let k = (base + growth * im.abs().sqrt()).min(max);
     let mean_norm = ((re.max(0.0) + k).powi(2) + im * im + k * k / 3.0).sqrt();
     let corrected = (mean_norm * (bits / (2.0 * k)).exp2() / TAU).ceil().max(2.0);
 
-    // ζ'(s) は 2^-s 程度まで小さくなるので、(n / 2)^-s と比べて無視できる項を省く
+    // ζ'(s) は 2^-s 程度まで小さくなるので、n^-s が 2^-s と比べて無視できる n で打ち切る
     let direct = if re > DIRECT_MIN_RE { (2.0 * (bits / (re - 1.0)).exp2()).ceil() + 1.0 } else { f64::INFINITY };
 
-    if direct <= corrected.min(MAX_TERMS as f64) {
+    let max_terms = MAX_TERMS as f64;
+    if direct <= corrected.min(max_terms) {
         Some(Series::Direct(direct as usize))
     } else {
-        (im.abs() <= MAX_IM).then_some(Series::Corrected(corrected as usize))
+        (im.abs() <= MAX_SERIES_IM && corrected <= max_terms).then_some(Series::Corrected(corrected as usize))
     }
 }
 
@@ -326,8 +327,9 @@ fn zeta_left_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
 }
 
 fn zeta<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
-    /// 原点の近くでは、関数等式の ζ(1 - s) の極が打ち消し合って桁落ちするので、関数等式を使わない
-    const REFLECTION_MIN_NORM: f64 = 0.5;
+    /// 原点の近くでは、関数等式の ζ(1 - s) の極が打ち消し合い、1 / |s| に比例して桁落ちするので、関数等式を使わない.
+    /// 一方で Euler-Maclaurin 展開は、Re(s) が負になるほど桁落ちするので、この範囲はできるだけ狭くする
+    const REFLECTION_MIN_NORM: f64 = 0.1;
 
     let (re, im) = (s.re.to_f64(), s.im.to_f64());
     if !(re.is_finite() && im.is_finite()) {
@@ -393,8 +395,9 @@ mod table {
             const SAMPLES: usize = 48;
             /// 円の半径
             const RADIUS: f64 = 1.5;
-            /// 極までの距離がこれ以下なら、極を除いて展開する
-            const POLE_MAX_DISTANCE: f64 = 6.0;
+            /// 極までの距離がこれ以下なら、極を除いて展開する.
+            /// 負の実軸の近くでは ζ(s) が 1 / (s - 1) よりずっと小さく、極を除くと桁落ちするので、収束に必要な範囲に限る
+            const POLE_MAX_DISTANCE: f64 = 3.5;
 
             let center = Complex::new(F106::from_f64(re.into()), F106::from_f64(im.into()));
             let excludes_pole = f64::from(re - 1).hypot(im.into()) <= POLE_MAX_DISTANCE;
@@ -412,7 +415,9 @@ mod table {
                 let sum = values.iter().enumerate()
                     .fold(Complex::<F106>::zero(), |sum, (j, &value)| sum + value * roots[j * k % SAMPLES].conj());
                 let divisor = SAMPLES as f64 * RADIUS.powi(k as i32);
-                Complex::new(sum.re.to_f64() / divisor, sum.im.to_f64() / divisor)
+                // 実軸上で展開した係数は実数になる. 丸め誤差の虚部を残すと、実数の引数でも値が実数にならない
+                let im = if im == 0 { 0.0 } else { sum.im.to_f64() };
+                Complex::new(sum.re.to_f64() / divisor, im / divisor)
             });
             Self { coefficients, excludes_pole }
         }
@@ -531,10 +536,11 @@ mod tests {
     type C512 = WrappedComplex<F512>;
 
     /// 計算方法の異なる、すべての領域とその境界の両側を含む点
-    const POINTS: [(f64, f64); 21] = [
+    const POINTS: [(f64, f64); 25] = [
         (0.5, 0.3), (0.2, -0.1), (-0.3, 0.1), (-0.3, 0.45), (-1e-9, 0.7), (1e-9, 0.7), (1.1, 0.0), (0.9, 0.05),
-        (0.5, 20.0), (3.01, -7.0), (2.4, 64.4), (2.4, 64.6), (12.4, 3.0), (12.6, 3.0), (60.0, 5.0), (-2.7, 0.0),
+        (0.5, 20.0), (3.01, -7.0), (2.4, 64.4), (2.4, 64.6), (12.4, 3.0), (12.6, 3.0), (60.0, 5.0), (-2.6, 0.0),
         (-24.4, 11.0), (-24.6, 11.0), (-7.3, -90.0), (0.7, 400.0), (-150.2, 40.0),
+        (-1e-7, 0.0), (-0.099, 0.0), (-0.499, 0.0), (0.5, 5000.3),
     ];
 
     fn c<C: CalcComplex>(re: f64, im: f64) -> C {
@@ -554,19 +560,11 @@ mod tests {
         ((actual - expected.clone()).abs() / expected.abs()).to_f64()
     }
 
-    /// f64 と F106 では、引数の丸め誤差が、関数の条件数に比例して拡大される
     fn check_against_f512<C: CalcComplex + Zeta + Copy>(s: C, epsilon: f64) {
         let (value, derivative) = s.zeta_pair();
         let exact = convert::<C, C512>(s).zeta_pair();
         let errors = (error(convert(value), exact.0), error(convert(derivative), exact.1));
-        // 値が小さい点では絶対誤差になるように、もう一方の大きさも分母に加える
-        let (norm, norm_derivative) = (exact.0.to_c64().norm(), exact.1.to_c64().norm());
-        let scale = 1.0 + s.to_c64().norm();
-        assert!(
-            errors.0 * norm <= epsilon * scale * (norm + norm_derivative)
-                && errors.1 * norm_derivative <= epsilon * scale * (norm + norm_derivative).min(norm_derivative * 1e3),
-            "{s:?}: {errors:?}",
-        );
+        assert!(errors.0 <= epsilon && errors.1 <= epsilon, "{s:?}: {errors:?} > {epsilon:e}");
     }
 
     fn check_known_values<C: CalcComplex + Zeta + Copy>(epsilon: f64) {
@@ -600,19 +598,21 @@ mod tests {
     /// 臨界線上の最初の零点と、自明な零点で 0 になること
     #[test]
     fn vanishes_at_zeros() {
-        fn check<C: CalcComplex + Zeta + Copy>(epsilon: f64) {
+        fn check<C: CalcComplex + Zeta + Copy>(epsilon: f64, epsilon_trivial: f64) {
             let zero: C = parse("0.5", "14.134725141734693790457251983562470270784257115699");
             let norm = zero.zeta().to_c64().norm();
             assert!(norm < epsilon, "{norm:e}");
             for n in 1..=15 {
                 let norm = c::<C>(-2.0 * f64::from(n), 0.0).zeta().to_c64().norm();
-                assert!(norm < epsilon, "-2 * {n}: {norm:e}");
+                assert!(norm <= epsilon_trivial, "-2 * {n}: {norm:e}");
             }
         }
-        check::<C64>(1e-14);
-        check::<ComplexF106>(1e-28);
-        check::<C256>(1e-47);
-        check::<C512>(1e-47);
+        // f64 の表以外では、自明な零点で sin(πs/2) が正確に 0 になる
+        check::<C64>(1e-14, 1e-14);
+        check::<ComplexF106>(1e-28, 0.0);
+        // 零点を 50 桁で与えるので、それ以上は小さくならない
+        check::<C256>(1e-47, 0.0);
+        check::<C512>(1e-47, 0.0);
     }
 
     /// 0 < Re(s) < 1 では関数等式を使わずに計算するので、計算結果が関数等式を満たすことは自明ではない
@@ -646,10 +646,41 @@ mod tests {
     #[test]
     fn precisions_agree() {
         POINTS.par_iter().for_each(|&(re, im)| {
-            check_against_f512(c::<C64>(re, im), 64.0 * <f64 as RealMath>::EPSILON);
-            check_against_f512(c::<ComplexF106>(re, im), 64.0 * <F106 as RealMath>::EPSILON);
-            check_against_f512(c::<C256>(re, im), 4.0 * <F256 as RealMath>::EPSILON);
+            // n^-s の指数の丸め誤差が |s| に比例する. F256 は途中の計算の桁数を増やしているので、影響を受けない
+            let ulps = 48.0 * (1.0 + re.hypot(im));
+            check_against_f512(c::<C64>(re, im), ulps * <f64 as RealMath>::EPSILON);
+            check_against_f512(c::<ComplexF106>(re, im), ulps * <F106 as RealMath>::EPSILON);
+            check_against_f512(c::<C256>(re, im), 2.0 * <F256 as RealMath>::EPSILON);
         });
+    }
+
+    /// 実軸上の値は実数になること. 虚部の符号が狂うと、ln などの分岐切断の反対側の値になる
+    #[test]
+    fn is_real_on_real_axis() {
+        fn check<C: CalcComplex + Zeta + Copy>() {
+            for re in [-30.3, -23.7, -21.997, -2.0, -0.3, 0.0, 0.5, 1.1, 3.0, 11.6, 30.0] {
+                let (value, derivative) = c::<C>(re, 0.0).zeta_pair();
+                assert!(value.im().is_zero() && derivative.im().is_zero(), "{re}: {value:?}, {derivative:?}");
+            }
+        }
+        check::<C64>();
+        check::<ComplexF106>();
+        check::<C256>();
+    }
+
+    /// ζ(s) も ζ'(s) も小さい、負の実軸の近くでも、桁落ちしないこと
+    #[test]
+    fn table_is_accurate_near_negative_real_axis() {
+        // Re(s) > -2.5 では、収束のために極を除くので、1 / (s - 1) の丸め誤差は避けられない
+        for i in 0..500 {
+            let s = C64::new(-6.0 + f64::from(i) * 0.007, 1e-3);
+            let (value, derivative) = s.zeta_pair();
+            let exact = convert::<C64, ComplexF106>(s).zeta_pair();
+            let exact = (exact.0.to_c64(), exact.1.to_c64());
+            let tolerance = 4.0 * <f64 as RealMath>::EPSILON * (exact.0.norm() + exact.1.norm());
+            let errors = ((value - exact.0).norm(), (derivative - exact.1).norm());
+            assert!(errors.0 <= tolerance && errors.1 <= tolerance, "{s}: {errors:?} > {tolerance:e}");
+        }
     }
 
     /// 表の範囲全体で、正方形の境界でも精度が落ちないこと
@@ -660,7 +691,8 @@ mod tests {
             .filter(|(re, im)| *im <= 3 || (re + 2 * im) % 7 == 0)
             .collect();
         centers.par_iter().for_each(|&(re, im)| {
-            for (x, y) in [(0.499, 0.499), (-0.499, 0.499), (0.499, -0.499), (0.17, 0.02), (-0.3, 0.25), (0.0, 0.01)] {
+            // 四隅と中心の近くと、項数が切り替わる |w|^2 = 0.04, 0.2 の直前
+            for (x, y) in [(0.499, 0.499), (-0.499, 0.499), (0.499, -0.499), (0.0, 0.01), (0.15, -0.1319), (-0.3, 0.3316)] {
                 let s = C64::new(f64::from(re) + x, f64::from(im) + y);
                 let Some((value, derivative)) = table::zeta_from_table(s) else { panic!("{s} is outside") };
                 let exact = zeta(Complex::new(F106::from_f64(s.re), F106::from_f64(s.im)));
@@ -710,9 +742,9 @@ mod tests {
     fn large_imaginary_part_is_limited() {
         fn check<C: CalcComplex + Zeta + Copy>() {
             let is_finite = |re: f64, im: f64| c::<C>(re, im).zeta().to_c64().is_finite();
-            assert!(is_finite(0.5, MAX_IM));
-            assert!(is_finite(3.0, -MAX_IM));
-            assert!(!is_finite(0.5, 2.0 * MAX_IM));
+            assert!(is_finite(0.5, MAX_SERIES_IM));
+            assert!(is_finite(3.0, -MAX_SERIES_IM));
+            assert!(!is_finite(0.5, 2.0 * MAX_SERIES_IM));
             // 直接和でも項数が多すぎる
             assert!(!is_finite(3.5, 1e12));
             assert!(is_finite(100.0, 1e12));
