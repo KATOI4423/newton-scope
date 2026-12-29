@@ -2,7 +2,7 @@
 //!
 //! 複素数引数の Riemann ゼータ関数 ζ(s) と、その導関数
 //!
-//! ζ(s) と ζ'(s) は計算の大半が共通なので、常に同時に計算し、直前の結果を再利用する.
+//! ζ(s) と ζ'(s) は計算の大半が共通なので、常に同時に計算し、最近の結果を再利用する.
 //!  - Re(s) >= 0 では Euler-Maclaurin 展開、 Re(s) < 0 では関数等式を使う
 //!  - f64 では、よく使う範囲を Taylor 展開の表で計算する. 表の係数は、必要になったときに F106 で計算する
 
@@ -13,7 +13,7 @@ use num_traits::{
     Zero,
 };
 use once_cell::sync::Lazy;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::f64::consts::TAU;
 
 use super::asymptotic::{
@@ -490,6 +490,40 @@ fn is_identical<C: CalcComplex>(lhs: &C, rhs: &C) -> bool {
         && lhs.im().is_sign_negative() == rhs.im().is_sign_negative()
 }
 
+/// 結果を保持する引数の数. 1つの数式に現れる、引数の異なるゼータ関数の数として想定する上限
+const RECENT_CAPACITY: usize = 4;
+
+/// # 最近の引数と、その (ζ(s), ζ'(s))
+///
+/// ニュートン法では、同じ引数の ζ(s) と ζ'(s) が必要になるが、数式の計算では別々に求められる.
+/// `zeta(z) * zeta(z + 1)` などは、すべての ζ(s) を求めた後に ζ'(s) を求めるので、引数を複数保持する
+struct RecentResults<C> {
+    entries: [Option<(C, (C, C))>; RECENT_CAPACITY],
+    /// 次に上書きする位置. 最も古い結果を指す
+    next: usize,
+}
+
+impl<C> RecentResults<C> {
+    const fn new() -> Self {
+        Self { entries: [const { None }; RECENT_CAPACITY], next: 0 }
+    }
+}
+
+impl<C: CalcComplex + Copy> RecentResults<C> {
+    #[inline]
+    fn get(&self, s: &C) -> Option<(C, C)> {
+        self.entries.iter().flatten()
+            .find(|(argument, _)| is_identical(argument, s))
+            .map(|(_, pair)| *pair)
+    }
+
+    #[inline]
+    fn insert(&mut self, s: C, pair: (C, C)) {
+        self.entries[self.next] = Some((s, pair));
+        self.next = (self.next + 1) % RECENT_CAPACITY;
+    }
+}
+
 /// 複素数型 => (ζ(s), ζ'(s)) を求める関数
 macro_rules! impl_zeta {
     ($($t:ty => $calculate:expr),*) => {
@@ -497,15 +531,14 @@ macro_rules! impl_zeta {
             impl Zeta for $t {
                 fn zeta_pair(self) -> (Self, Self) {
                     thread_local! {
-                        /// 直前の引数と結果. ニュートン法では、同じ引数の ζ(s) と ζ'(s) が続けて必要になる
-                        static LAST: Cell<Option<($t, ($t, $t))>> = const { Cell::new(None) };
+                        static RECENT: RefCell<RecentResults<$t>> = const { RefCell::new(RecentResults::new()) };
                     }
-                    if let Some((s, pair)) = LAST.get() && is_identical(&s, &self) {
+                    if let Some(pair) = RECENT.with_borrow(|recent| recent.get(&self)) {
                         return pair;
                     }
                     let (value, derivative) = $calculate(Complex::new(self.re(), self.im()));
                     let pair = (value.into(), derivative.into());
-                    LAST.set(Some((self, pair)));
+                    RECENT.with_borrow_mut(|recent| recent.insert(self, pair));
                     pair
                 }
             }
@@ -767,9 +800,26 @@ mod tests {
         assert!(c::<C64>(f64::NAN, 0.0).zeta().re.is_nan());
     }
 
-    /// 0 の符号だけが異なる引数に、直前の結果を使い回さないこと
     #[test]
-    fn cache_distinguishes_signed_zero() {
+    fn recent_results_keep_newest_arguments() {
+        let z = |re: usize| C64::new(re as f64, 0.0);
+        let mut recent = RecentResults::<C64>::new();
+        let count = RECENT_CAPACITY + 1;
+        for n in 0..count {
+            assert_eq!(recent.get(&z(n)), None);
+            recent.insert(z(n), (z(10 * n), z(100 * n)));
+        }
+        assert_eq!(recent.get(&z(0)), None, "The oldest one must be overwritten");
+        for n in 1..count {
+            assert_eq!(recent.get(&z(n)), Some((z(10 * n), z(100 * n))));
+        }
+        recent.insert(C64::new(f64::NAN, 0.0), (z(0), z(0)));
+        assert_eq!(recent.get(&C64::new(f64::NAN, 0.0)), None);
+    }
+
+    /// 0 の符号だけが異なる引数に、保持している結果を使い回さないこと
+    #[test]
+    fn recent_results_distinguish_signed_zero() {
         let signs = [0.0, -0.0].map(|im| C64::new(3.0, im).zeta().im.is_sign_negative());
         assert_ne!(signs[0], signs[1]);
     }
