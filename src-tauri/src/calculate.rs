@@ -835,7 +835,7 @@ mod tests {
     fn f64_and_f106_formulas_agree() {
         const EPSILON: f64 = 1e-10;
         let formulas = [
-            "z^3 - 1", "z^3 - 0.1", "1.1 * z", "z^0.3333", "1.0e-3 + z", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "beta(z, 2.5)", "beta(z^2, z + 1)", "PI * z + E",
+            "z^3 - 1", "z^3 - 0.1", "1.1 * z", "z^0.3333", "1.0e-3 + z", "z^2.5", "z^-2", "z^(1+i)", "1 / z", "gamma(z)", "beta(z, 2.5)", "beta(z^2, z + 1)", "zeta(z)", "zeta(z)^2 + z", "PI * z + E",
             "sin(z)", "cos(z)", "tan(z)", "asin(z)", "acos(z)", "atan(z)",
             "sinh(z)", "cosh(z)", "tanh(z)", "asinh(z)", "acosh(z)", "atanh(z)",
             "exp(z)", "ln(z)", "log10(z)", "sqrt(z)", "sin(z) * cos(z)",
@@ -1006,7 +1006,7 @@ mod tests {
     #[test]
     fn f106_render_matches_direct_calculation() {
         const ZOOM_LEVEL: i32 = 480;
-        for formula in ["z^3 - 1", "gamma(z) - 1"] {
+        for formula in ["z^3 - 1", "gamma(z) - 1", "zeta(z)"] {
             let mut fractal = fractal_at(ZOOM_LEVEL, 64, 0.0, 0.0);
             with_fractal!(&mut fractal, f => f.set_formula(formula).unwrap());
             let Fractal::F106(f) = &fractal else { panic!("f64 is not enough") };

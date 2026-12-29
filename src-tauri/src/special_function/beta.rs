@@ -35,15 +35,15 @@ pub(crate) trait Beta: Sized {
 }
 
 /// 漸近展開の係数を持つ実数型
-trait Asymptotic: RealMath + NumAssign + Copy + 'static {
+pub(super) trait Asymptotic: RealMath + NumAssign + Copy + 'static {
     fn coefficients() -> &'static Coefficients<Self>;
 }
 
-struct Coefficients<T> {
+pub(super) struct Coefficients<T> {
     /// ψ(z) の展開の係数 B_2k / 2k (k = 1, 2, ...)
-    digamma: Vec<T>,
+    pub(super) digamma: Vec<T>,
     /// ln Γ(z) の展開の係数 B_2k / (2k (2k - 1))
-    ln_gamma: Vec<T>,
+    pub(super) ln_gamma: Vec<T>,
     sqrt_tau: T,
 }
 
@@ -83,9 +83,9 @@ fn norm<T: RealMath>(z: &Complex<T>) -> f64 {
 ///
 /// 途中の値がオーバーフローしないように、指数を分けて持つ
 #[derive(Clone, Copy)]
-struct Scaled<T> {
-    factor: Complex<T>,
-    exponent: Complex<T>,
+pub(super) struct Scaled<T> {
+    pub(super) factor: Complex<T>,
+    pub(super) exponent: Complex<T>,
 }
 
 impl<T: Asymptotic> Scaled<T> {
@@ -127,7 +127,7 @@ fn is_integer<T: Asymptotic>(z: Complex<T>) -> bool {
 /// # sin(πz) と cos(πz) を求める
 ///
 /// πz のまま計算すると、整数の近くで πz の丸め誤差が拡大されるので、最も近い整数を引いてから計算する
-fn sin_cos_pi<T: Asymptotic>(z: Complex<T>) -> (Scaled<T>, Scaled<T>) {
+pub(super) fn sin_cos_pi<T: Asymptotic>(z: Complex<T>) -> (Scaled<T>, Scaled<T>) {
     let (is_odd, rest) = split_nearest_integer(z);
     let half = T::from_f64(0.5);
     let (sin, cos) = (rest.re * T::pi()).sin_cos();
@@ -160,7 +160,7 @@ fn ln_ratio<T: Asymptotic>(z: Complex<T>, d: Complex<T>) -> Complex<T> {
 }
 
 /// 漸近展開を使える大きさにするために、z に 1 を足す回数. 実部が 0 以上であること
-fn shift_count<T: Asymptotic>(z: &Complex<T>) -> u32 {
+pub(super) fn shift_count<T: Asymptotic>(z: &Complex<T>) -> u32 {
     // 展開の誤差は exp(-2π|z|) 程度までしか小さくならないので、必要なビット数に比例して大きくする
     let min_norm = 0.16 * (1.0 - T::EPSILON.log2());
     let (re, im) = (z.re.to_f64(), z.im.to_f64());

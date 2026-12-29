@@ -5,6 +5,7 @@
 mod beta;
 pub(crate) mod gamma;
 mod gamma_big;
+mod zeta;
 
 use formulac::{
     core::ComplexNum,
@@ -16,11 +17,12 @@ use gamma::{
     Digamma,
     Gamma,
 };
+use zeta::Zeta;
 
 /// 数式で使える特殊関数を計算できる複素数型
-pub(crate) trait SpecialFunctions: Gamma + Digamma + Beta {}
+pub(crate) trait SpecialFunctions: Gamma + Digamma + Beta + Zeta {}
 
-impl<T: Gamma + Digamma + Beta> SpecialFunctions for T {}
+impl<T: Gamma + Digamma + Beta + Zeta> SpecialFunctions for T {}
 
 /// # 数式で使える特殊関数の一覧
 ///
@@ -35,7 +37,11 @@ pub(crate) fn user_functions<C: ComplexNum + SpecialFunctions + 'static>() -> Ve
             UserFn::new("beta_a", |[a, b]: [C; 2]| C::beta_derivative(a, b)),
             UserFn::new("beta_b", |[a, b]: [C; 2]| C::beta_derivative(b, a)),
         ]);
-    [gamma, beta].into_iter()
+    let zeta = UserFn::new("zeta", |[z]: [C; 1]| z.zeta())
+        .with_derivative([
+            UserFn::new("zeta'", |[z]: [C; 1]| z.zeta_derivative()),
+        ]);
+    [gamma, beta, zeta].into_iter()
         .map(|function| function.expect("The number of derivatives must be equal to the number of arguments"))
         .collect()
 }

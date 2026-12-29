@@ -557,15 +557,20 @@ mod tests {
 
     /// 誤差が四則演算より大きい関数でも、丸め誤差を、多項式で表せない像と誤って判定しないこと
     #[test]
-    fn skips_despite_rounding_errors_of_gamma() {
-        fn gamma_map<C: CalcComplex + SpecialFunctions>() -> NewtonMap<C> {
-            let formula = formulac::Builder::<C, ARITY>::new("gamma(z) - 1", ["z"])
+    fn skips_despite_rounding_errors_of_special_functions() {
+        fn special_map<C: CalcComplex + SpecialFunctions>(formula: &str) -> NewtonMap<C> {
+            let formula = formulac::Builder::<C, ARITY>::new(formula, ["z"])
                 .with_user_functions(user_functions())
                 .compile_with_derivative_fused("z").unwrap();
             NewtonMap::new(formula, C::one())
         }
-        let points = (C64::new(1.3, 0.2), C64::new(3.4, 0.4));
-        check_near_limit(gamma_map::<ComplexF106>, gamma_map(), points, 1e-28);
+        for (formula, a, b, width) in [
+            ("gamma(z) - 1", C64::new(1.3, 0.2), C64::new(3.4, 0.4), 1e-28),
+            // |z| に比例して丸め誤差が大きくなる分、限界が浅い
+            ("zeta(z)", C64::new(0.6, 14.5), C64::new(0.7, 20.5), 1e-26),
+        ] {
+            check_near_limit(|| special_map::<ComplexF106>(formula), special_map(formula), (a, b), width);
+        }
     }
 
     /// 画像が滑らかな等高線だけを含み、f64 に切り替えられない場合
