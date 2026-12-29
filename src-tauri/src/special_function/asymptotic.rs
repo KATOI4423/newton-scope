@@ -130,11 +130,15 @@ pub(super) fn sin_cos_pi<T: Asymptotic>(z: Complex<T>) -> (Scaled<T>, Scaled<T>)
     )
 }
 
-/// 漸近展開を使える大きさにするために、z に 1 を足す回数. 実部が 0 以上であること
+/// 漸近展開を使える大きさにするために、z に 1 を足す回数. 実部が 0 以上か、虚部の絶対値が十分大きいこと
 pub(super) fn shift_count<T: Asymptotic>(z: &Complex<T>) -> u32 {
     // 展開の誤差は exp(-2π|z|) 程度までしか小さくならないので、必要なビット数に比例して大きくする
     let min_norm = 0.16 * (1.0 - T::EPSILON.log2());
     let (re, im) = (z.re.to_f64(), z.im.to_f64());
+    // 虚部だけで十分大きければ、実部が負でも足す必要はない
+    if im.abs() >= min_norm {
+        return 0;
+    }
     // NaN の場合は 0 になる. F106 では、無限大の計算が NaN になって実部が負のまま渡されることがあるので、上限を設ける
     ((min_norm * min_norm - im * im).max(0.0).sqrt() - re).clamp(0.0, min_norm).ceil() as u32
 }

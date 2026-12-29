@@ -282,7 +282,9 @@ fn correction<T: ZetaReal>(s: Complex<T>, n: T) -> Pair<T> {
     (sum, derivative)
 }
 
-/// # 実部が正の z について、 (ln Γ(z + m), Γ(z + m) / Γ(z), ψ(z)) を求める. m は漸近展開を使うための移動量
+/// # (ln Γ(z + m), Γ(z + m) / Γ(z), ψ(z)) を求める. m は漸近展開を使うための移動量
+///
+/// z の実部が 0 以上か、虚部の絶対値が十分大きいこと
 fn gamma_parts<T: ZetaReal>(z: Complex<T>) -> (Complex<T>, Complex<T>, Complex<T>) {
     let one = Complex::<T>::one();
     let half = T::from_f64(0.5);
