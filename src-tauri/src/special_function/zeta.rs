@@ -5,6 +5,7 @@
 //! ζ(s) と ζ'(s) は計算の大半が共通なので、常に同時に計算し、最近の結果を再利用する.
 //!  - Re(s) >= 0 では Euler-Maclaurin 展開、 Re(s) < 0 では関数等式を使う
 //!  - f64 では、よく使う範囲を Taylor 展開の表で計算する. 表の係数は、必要になったときに F106 で計算する
+//!    また、虚部が大きい範囲では、Euler-Maclaurin 展開より速い Riemann-Siegel 公式を使う
 
 use formulac::core::ComplexNum;
 use num_complex::Complex;
@@ -27,6 +28,7 @@ use super::gamma_big::{
     resize,
     BERNOULLI,
 };
+use super::riemann_siegel::zeta_from_riemann_siegel;
 use crate::multi_precision::{
     big_float::{
         BigFloat,
@@ -50,12 +52,12 @@ pub(crate) trait Zeta: Sized {
 }
 
 /// (ζ(s), ζ'(s))
-type Pair<T> = (Complex<T>, Complex<T>);
+pub(super) type Pair<T> = (Complex<T>, Complex<T>);
 
 /// Euler-Maclaurin 展開を使う |Im(s)| の上限
 ///
 /// 計算量が |Im(s)| に比例するので、ニュートン法で遠くに飛んだ点の計算が終わらなくなるのを防ぐ
-const MAX_SERIES_IM: f64 = 1.0e5;
+pub(super) const MAX_SERIES_IM: f64 = 1.0e5;
 
 /// 級数 Σ n^-s の項数の上限. |Im(s)| <= MAX_SERIES_IM なら、F512 でも 10 万項に収まる
 const MAX_TERMS: usize = 1 << 17;
@@ -79,13 +81,13 @@ static SMALLEST_FACTORS: Lazy<Vec<u32>> = Lazy::new(|| {
 /// Euler-Maclaurin 展開の補正項の数の目安: min(base + growth * √|Im(s)|, max)
 ///
 /// 級数の項数との合計の計算量が小さくなるように、計算時間を測って精度ごとに決める. max は BERNOULLI の項数以下にすること
-struct CorrectionTerms {
+pub(super) struct CorrectionTerms {
     base: f64,
     growth: f64,
     max: f64,
 }
 
-struct Constants<T> {
+pub(super) struct Constants<T> {
     /// 必要なビット数
     bits: f64,
     /// ln n (n = 0, 1, ...). 0 番目は使わない
@@ -120,7 +122,7 @@ impl<T: Asymptotic> Constants<T> {
 }
 
 /// ゼータ関数を計算するために、精度ごとに決める値
-trait ZetaReal: Asymptotic {
+pub(super) trait ZetaReal: Asymptotic {
     const CORRECTION_TERMS: CorrectionTerms;
 
     fn constants() -> &'static Constants<Self>;
@@ -189,7 +191,7 @@ fn choose_series<T: ZetaReal>(re: f64, im: f64) -> Option<Series> {
 }
 
 /// # n^-s と ln n (n = 0, 1, ..., terms.len() - 1) を求める. 0 番目は使わない
-fn fill_terms<T: ZetaReal>(s: Complex<T>, terms: &mut [(Complex<T>, T)]) {
+pub(super) fn fill_terms<T: ZetaReal>(s: Complex<T>, terms: &mut [(Complex<T>, T)]) {
     let ln_table = &T::constants().ln;
     terms[1] = (Complex::one(), T::zero());
     for (n, &factor) in SMALLEST_FACTORS[..terms.len()].iter().enumerate().skip(2) {
@@ -302,24 +304,31 @@ fn gamma_parts<T: ZetaReal>(z: Complex<T>) -> (Complex<T>, Complex<T>, Complex<T
     (ln_gamma, product, digamma - derivative / product)
 }
 
-/// # Re(s) < 0 で、関数等式 ζ(s) = 2 (2π)^(s - 1) sin(πs/2) Γ(1 - s) ζ(1 - s) から、ζ(s) と ζ'(s) を求める
-fn zeta_left_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
+/// # 関数等式 ζ(s) = χ(s) ζ(1 - s) の χ(s) = 2 (2π)^(s - 1) sin(πs/2) Γ(1 - s) と、その導関数を求める
+///
+/// Re(s) は 1 以下か、|Im(s)| が十分大きいこと
+pub(super) fn chi<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
     let half = T::from_f64(0.5);
     let ln_tau = T::constants().ln_tau;
     let w = Complex::<T>::one() - s;
 
-    let (zeta, zeta_derivative) = zeta_right_half(w);
     let (ln_gamma, shift, digamma) = gamma_parts(w);
     let (sin, cos) = sin_cos_pi(s * half);
 
     // |Im(s)| が大きいと、sin はオーバーフローし Γ は 0 になるので、指数をまとめてから計算する
     let factor = ComplexMath::exp(ln_gamma - w * ln_tau + sin.exponent) * T::from_f64(2.0) / shift;
-    // 自明な零点で発散する cot(πs/2) が現れないように、sin(πs/2) を掛けた形で微分する
-    let bracket = (-digamma + ln_tau) * zeta - zeta_derivative;
     (
-        factor * sin.factor * zeta,
-        factor * (cos.factor * zeta * (T::pi() * half) + sin.factor * bracket),
+        factor * sin.factor,
+        // 自明な零点で発散する cot(πs/2) が現れないように、sin(πs/2) を掛けた形で微分する
+        factor * (cos.factor * (T::pi() * half) + sin.factor * (-digamma + ln_tau)),
     )
+}
+
+/// # Re(s) < 0 で、関数等式から ζ(s) と ζ'(s) を求める
+fn zeta_left_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
+    let (zeta, zeta_derivative) = zeta_right_half(Complex::<T>::one() - s);
+    let (chi, chi_derivative) = chi(s);
+    (chi * zeta, chi_derivative * zeta - chi * zeta_derivative)
 }
 
 fn zeta<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
@@ -466,7 +475,12 @@ mod table {
 
 fn zeta_f64(s: Complex<f64>) -> Pair<f64> {
     let is_pole = s == Complex::ONE;
-    if is_pole { None } else { table::zeta_from_table(s) }.unwrap_or_else(|| zeta(s))
+    if is_pole {
+        return zeta(s);
+    }
+    table::zeta_from_table(s)
+        .or_else(|| zeta_from_riemann_siegel(s))
+        .unwrap_or_else(|| zeta(s))
 }
 
 /// 仮数を M 桁に増やして計算する. 指数関数の引数の丸め誤差が拡大されるので、Gamma 関数と同じく1桁多くする

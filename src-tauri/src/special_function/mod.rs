@@ -6,6 +6,7 @@ mod asymptotic;
 mod beta;
 pub(crate) mod gamma;
 mod gamma_big;
+mod riemann_siegel;
 mod zeta;
 
 use formulac::{
