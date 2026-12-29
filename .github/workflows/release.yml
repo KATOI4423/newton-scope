@@ -1,9 +1,10 @@
 name: "publish"
 
 on:
+    # master への push で起動すると、バージョンを上げるまでの間、公開済みのリリース物を上書きしてしまう
     push:
-        branches:
-            - master
+        tags:
+            - "app-v*"
 
 jobs:
     publish:
@@ -21,6 +22,18 @@ jobs:
               uses: actions/setup-node@v4
               with:
                 node-version: 20
+
+            # アップロード先は tauri.conf.json の version で決まるので、上げ忘れると前のリリース物を上書きしてしまう
+            - name: check that tag matches version
+              shell: bash
+              env:
+                TAG: ${{ github.ref_name }}
+              run: |
+                version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+                if [ "$TAG" != "app-v$version" ]; then
+                    echo "::error::tag '$TAG' does not match version '$version' in tauri.conf.json"
+                    exit 1
+                fi
 
             - name: install Rust stable
               uses: dtolnay/rust-toolchain@stable
