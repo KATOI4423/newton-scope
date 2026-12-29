@@ -2,6 +2,7 @@
 //!
 //! 特殊関数の実装
 
+mod asymptotic;
 mod beta;
 pub(crate) mod gamma;
 mod gamma_big;

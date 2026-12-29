@@ -16,7 +16,8 @@ use once_cell::sync::Lazy;
 use std::cell::Cell;
 use std::f64::consts::TAU;
 
-use super::beta::{
+use super::asymptotic::{
+    asymptotic_series,
     shift_count,
     sin_cos_pi,
     Asymptotic,
@@ -145,14 +146,6 @@ impl_zeta_real!(
     BigFloat<9> => (110.0, 0.0, 110.0)
 );
 
-fn scale<T: Asymptotic>(z: Complex<T>, factor: T) -> Complex<T> {
-    Complex::new(z.re * factor, z.im * factor)
-}
-
-fn from_real<T: Asymptotic>(re: T) -> Complex<T> {
-    Complex::new(re, T::zero())
-}
-
 /// |Re(z)| + |Im(z)|. 級数を打ち切る判定に使うので、|z| より速く計算できるもので済ませる
 fn norm_l1<T: Asymptotic>(z: &Complex<T>) -> f64 {
     z.re.to_f64().abs() + z.im.to_f64().abs()
@@ -206,7 +199,7 @@ fn fill_terms<T: ZetaReal>(s: Complex<T>, terms: &mut [(Complex<T>, T)]) {
         let factor = factor as usize;
         terms[n] = if factor == 0 {
             let ln = ln_table.get(n).copied().unwrap_or_else(|| T::from_f64(n as f64).ln());
-            (ComplexMath::exp(-scale(s, ln)), ln)
+            (ComplexMath::exp(-(s * ln)), ln)
         } else {
             // 指数関数の計算は遅いので、素数だけで行い、合成数は積で求める
             let ((x, ln_x), (y, ln_y)) = (terms[factor], terms[n / factor]);
@@ -240,7 +233,7 @@ fn zeta_right_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
     // 丸め誤差を減らすために、小さい項から順に加える
     let (sum, ln_sum) = terms[1..n].iter().rev()
         .fold((Complex::<T>::zero(), Complex::<T>::zero()), |(sum, ln_sum), &(power, ln)| {
-            (sum + power, ln_sum + scale(power, ln))
+            (sum + power, ln_sum + power * ln)
         });
     if let Series::Direct(_) = series {
         return (sum, -ln_sum);
@@ -250,7 +243,7 @@ fn zeta_right_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
     let (correction, derivative) = correction(s, T::from_f64(n as f64));
     (
         sum + power * correction,
-        power * (derivative - scale(correction, ln_n)) - ln_sum,
+        power * (derivative - correction * ln_n) - ln_sum,
     )
 }
 
@@ -261,15 +254,15 @@ fn correction<T: ZetaReal>(s: Complex<T>, n: T) -> Pair<T> {
     let n2_inv = n_inv * n_inv;
 
     let pole = one / (s - one);
-    let mut sum = scale(pole, n) + from_real(T::from_f64(0.5));
-    let mut derivative = -scale(pole * pole, n);
+    let mut sum = pole * n + T::from_f64(0.5);
+    let mut derivative = -(pole * pole * n);
 
     // s (s + 1) ... (s + 2k - 2) / n^(2k - 1) と、その導関数
-    let mut product = scale(s, n_inv);
-    let mut product_derivative = from_real(n_inv);
+    let mut product = s * n_inv;
+    let mut product_derivative = Complex::from(n_inv);
     for (i, &coefficient) in T::constants().corrections.iter().enumerate() {
-        let term = scale(product, coefficient);
-        let term_derivative = scale(product_derivative, coefficient);
+        let term = product * coefficient;
+        let term_derivative = product_derivative * coefficient;
         sum += term;
         derivative += term_derivative;
         // NaN の場合も終わる
@@ -279,10 +272,10 @@ fn correction<T: ZetaReal>(s: Complex<T>, n: T) -> Pair<T> {
             break;
         }
         // (s + m)(s + m + 1) / n^2 と、その導関数 (2s + 2m + 1) / n^2
-        let a = s + from_real(T::from_f64((2 * i + 1) as f64));
-        let b = a + one;
-        let factor = scale(a * b, n2_inv);
-        product_derivative = product_derivative * factor + product * scale(a + b, n2_inv);
+        let a = s + T::from_f64((2 * i + 1) as f64);
+        let b = a + T::one();
+        let factor = a * b * n2_inv;
+        product_derivative = product_derivative * factor + product * ((a + b) * n2_inv);
         product *= factor;
     }
     (sum, derivative)
@@ -304,27 +297,11 @@ fn gamma_parts<T: ZetaReal>(z: Complex<T>) -> (Complex<T>, Complex<T>, Complex<T
 
     let coefficients = T::coefficients();
     let ln_q = ComplexMath::ln(q);
-    let q_inv = one / q;
-    let q2_inv = q_inv * q_inv;
-    let mut power = one;
-    let (mut ln_gamma, mut digamma) = (Complex::<T>::zero(), Complex::<T>::zero());
-    for (&a, &b) in coefficients.ln_gamma.iter().zip(&coefficients.digamma) {
-        power *= q2_inv;
-        let term = scale(power, b);
-        ln_gamma += scale(power, a);
-        digamma += term;
-        // ψ(q) は 1 以上の大きさなので、絶対誤差で判定してよい. NaN の場合も終わる
-        let is_significant = norm_l1(&term) > 0.25 * T::EPSILON;
-        if !is_significant {
-            break;
-        }
-    }
-
     // ln Γ(q) = (q - 1/2) ln q - q + ln(2π) / 2 + Σ B_2k / (2k (2k - 1) q^(2k - 1))
-    let half_ln_tau = T::constants().ln_tau * half;
-    let ln_gamma = (q - from_real(half)) * ln_q - q + from_real(half_ln_tau) + q * ln_gamma;
+    let ln_gamma = (q - half) * ln_q - q + T::constants().ln_tau * half
+        + q * asymptotic_series(q, &coefficients.ln_gamma);
     // ψ(q) = ln q - 1 / 2q - Σ B_2k / (2k q^2k)
-    let digamma = ln_q - scale(q_inv, half) - digamma;
+    let digamma = ln_q - Complex::from(half) / q - asymptotic_series(q, &coefficients.digamma);
     (ln_gamma, product, digamma - derivative / product)
 }
 
@@ -336,15 +313,15 @@ fn zeta_left_half<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
 
     let (zeta, zeta_derivative) = zeta_right_half(w);
     let (ln_gamma, shift, digamma) = gamma_parts(w);
-    let (sin, cos) = sin_cos_pi(scale(s, half));
+    let (sin, cos) = sin_cos_pi(s * half);
 
     // |Im(s)| が大きいと、sin はオーバーフローし Γ は 0 になるので、指数をまとめてから計算する
-    let factor = scale(ComplexMath::exp(ln_gamma - scale(w, ln_tau) + sin.exponent), T::from_f64(2.0)) / shift;
+    let factor = ComplexMath::exp(ln_gamma - w * ln_tau + sin.exponent) * T::from_f64(2.0) / shift;
     // 自明な零点で発散する cot(πs/2) が現れないように、sin(πs/2) を掛けた形で微分する
-    let bracket = (from_real(ln_tau) - digamma) * zeta - zeta_derivative;
+    let bracket = (-digamma + ln_tau) * zeta - zeta_derivative;
     (
         factor * sin.factor * zeta,
-        factor * (scale(cos.factor * zeta, T::pi() * half) + sin.factor * bracket),
+        factor * (cos.factor * zeta * (T::pi() * half) + sin.factor * bracket),
     )
 }
 
@@ -357,7 +334,7 @@ fn zeta<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
         return nan_pair();
     }
     if s.im.is_zero() && s.re.is_one() {
-        let infinity = from_real(T::one() / T::zero());
+        let infinity = Complex::from(T::one() / T::zero());
         return (infinity, -infinity);
     }
     if re < 0.0 && re * re + im * im > REFLECTION_MIN_NORM * REFLECTION_MIN_NORM {
@@ -380,7 +357,6 @@ mod table {
     use std::sync::OnceLock;
 
     use super::{
-        scale,
         zeta,
         Pair,
     };
@@ -427,7 +403,7 @@ mod table {
                 Complex::new(cos, sin)
             });
             let values = roots.map(|root| {
-                let s = center + scale(root, F106::from_f64(RADIUS));
+                let s = center + root * F106::from_f64(RADIUS);
                 let value = zeta(s).0;
                 if excludes_pole { value - (s - Complex::one()).inv() } else { value }
             });
