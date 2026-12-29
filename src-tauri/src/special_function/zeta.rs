@@ -18,6 +18,7 @@ use std::f64::consts::TAU;
 
 use super::asymptotic::{
     asymptotic_series,
+    norm_l1,
     shift_count,
     sin_cos_pi,
     Asymptotic,
@@ -145,11 +146,6 @@ impl_zeta_real!(
     BigFloat<5> => (60.0, 2.0, 110.0),
     BigFloat<9> => (110.0, 0.0, 110.0)
 );
-
-/// |Re(z)| + |Im(z)|. 級数を打ち切る判定に使うので、|z| より速く計算できるもので済ませる
-fn norm_l1<T: Asymptotic>(z: &Complex<T>) -> f64 {
-    z.re.to_f64().abs() + z.im.to_f64().abs()
-}
 
 fn nan_pair<T: Asymptotic>() -> Pair<T> {
     let nan = T::from_f64(f64::NAN);

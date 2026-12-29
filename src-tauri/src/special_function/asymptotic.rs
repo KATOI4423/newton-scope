@@ -62,6 +62,11 @@ pub(super) fn norm<T: RealMath>(z: &Complex<T>) -> f64 {
     z.re.to_f64().hypot(z.im.to_f64())
 }
 
+/// |Re(z)| + |Im(z)|. 級数を打ち切る判定に使うので、|z| より速く計算できるもので済ませる
+pub(super) fn norm_l1<T: RealMath>(z: &Complex<T>) -> f64 {
+    z.re.to_f64().abs() + z.im.to_f64().abs()
+}
+
 /// # factor * exp(exponent)
 ///
 /// 途中の値がオーバーフローしないように、指数を分けて持つ
@@ -145,7 +150,7 @@ pub(super) fn asymptotic_series<T: Asymptotic>(z: Complex<T>, coefficients: &[T]
         let term = power * c;
         sum += term;
         // NaN の場合も終わる
-        let is_significant = norm(&term) > T::EPSILON * norm(&sum);
+        let is_significant = norm_l1(&term) > T::EPSILON * norm_l1(&sum);
         if !is_significant {
             break;
         }
