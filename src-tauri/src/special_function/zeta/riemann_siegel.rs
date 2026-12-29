@@ -18,7 +18,7 @@ use std::f64::consts::{
     TAU,
 };
 
-use super::zeta::{
+use super::{
     chi,
     fill_terms,
     Pair,

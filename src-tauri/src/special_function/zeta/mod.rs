@@ -1,4 +1,4 @@
-//! zeta.rs
+//! zeta
 //!
 //! 複素数引数の Riemann ゼータ関数 ζ(s) と、その導関数
 //!
@@ -6,6 +6,8 @@
 //!  - Re(s) >= 0 では Euler-Maclaurin 展開、 Re(s) < 0 では関数等式を使う
 //!  - f64 では、よく使う範囲を Taylor 展開の表で計算する. 表の係数は、必要になったときに F106 で計算する
 //!    また、虚部が大きい範囲では、Euler-Maclaurin 展開より速い Riemann-Siegel 公式を使う
+
+mod riemann_siegel;
 
 use formulac::core::ComplexNum;
 use num_complex::Complex;
@@ -28,7 +30,6 @@ use super::gamma_big::{
     resize,
     BERNOULLI,
 };
-use super::riemann_siegel::zeta_from_riemann_siegel;
 use crate::multi_precision::{
     big_float::{
         BigFloat,
@@ -42,6 +43,7 @@ use crate::multi_precision::{
     F106,
 };
 use crate::precision::convert_real;
+use riemann_siegel::zeta_from_riemann_siegel;
 
 pub(crate) trait Zeta: Sized {
     /// (ζ(s), ζ'(s))
@@ -52,12 +54,12 @@ pub(crate) trait Zeta: Sized {
 }
 
 /// (ζ(s), ζ'(s))
-pub(super) type Pair<T> = (Complex<T>, Complex<T>);
+type Pair<T> = (Complex<T>, Complex<T>);
 
 /// Euler-Maclaurin 展開を使う |Im(s)| の上限
 ///
 /// 計算量が |Im(s)| に比例するので、ニュートン法で遠くに飛んだ点の計算が終わらなくなるのを防ぐ
-pub(super) const MAX_SERIES_IM: f64 = 1.0e5;
+const MAX_SERIES_IM: f64 = 1.0e5;
 
 /// 級数 Σ n^-s の項数の上限. |Im(s)| <= MAX_SERIES_IM なら、F512 でも 10 万項に収まる
 const MAX_TERMS: usize = 1 << 17;
@@ -81,13 +83,13 @@ static SMALLEST_FACTORS: Lazy<Vec<u32>> = Lazy::new(|| {
 /// Euler-Maclaurin 展開の補正項の数の目安: min(base + growth * √|Im(s)|, max)
 ///
 /// 級数の項数との合計の計算量が小さくなるように、計算時間を測って精度ごとに決める. max は BERNOULLI の項数以下にすること
-pub(super) struct CorrectionTerms {
+struct CorrectionTerms {
     base: f64,
     growth: f64,
     max: f64,
 }
 
-pub(super) struct Constants<T> {
+struct Constants<T> {
     /// 必要なビット数
     bits: f64,
     /// ln n (n = 0, 1, ...). 0 番目は使わない
@@ -122,7 +124,7 @@ impl<T: Asymptotic> Constants<T> {
 }
 
 /// ゼータ関数を計算するために、精度ごとに決める値
-pub(super) trait ZetaReal: Asymptotic {
+trait ZetaReal: Asymptotic {
     const CORRECTION_TERMS: CorrectionTerms;
 
     fn constants() -> &'static Constants<Self>;
@@ -191,7 +193,7 @@ fn choose_series<T: ZetaReal>(re: f64, im: f64) -> Option<Series> {
 }
 
 /// # n^-s と ln n (n = 0, 1, ..., terms.len() - 1) を求める. 0 番目は使わない
-pub(super) fn fill_terms<T: ZetaReal>(s: Complex<T>, terms: &mut [(Complex<T>, T)]) {
+fn fill_terms<T: ZetaReal>(s: Complex<T>, terms: &mut [(Complex<T>, T)]) {
     let ln_table = &T::constants().ln;
     terms[1] = (Complex::one(), T::zero());
     for (n, &factor) in SMALLEST_FACTORS[..terms.len()].iter().enumerate().skip(2) {
@@ -307,7 +309,7 @@ fn gamma_parts<T: ZetaReal>(z: Complex<T>) -> (Complex<T>, Complex<T>, Complex<T
 /// # 関数等式 ζ(s) = χ(s) ζ(1 - s) の χ(s) = 2 (2π)^(s - 1) sin(πs/2) Γ(1 - s) と、その導関数を求める
 ///
 /// Re(s) は 1 以下か、|Im(s)| が十分大きいこと
-pub(super) fn chi<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
+fn chi<T: ZetaReal>(s: Complex<T>) -> Pair<T> {
     let half = T::from_f64(0.5);
     let ln_tau = T::constants().ln_tau;
     let w = Complex::<T>::one() - s;
