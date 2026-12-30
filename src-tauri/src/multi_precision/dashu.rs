@@ -17,7 +17,10 @@ use std::sync::{
     OnceLock,
     RwLock,
 };
-use dashu::integer::IBig;
+use dashu::integer::{
+    IBig,
+    Word,
+};
 use dashu_float::{
     Context,
     FBig,
@@ -227,7 +230,7 @@ impl <const N: usize> MD<N> {
     }
 }
 
-impl <const N: usize, const B: u64> From<FBig<HalfAway, B>> for MD<N> {
+impl <const N: usize, const B: Word> From<FBig<HalfAway, B>> for MD<N> {
     fn from(value: FBig<HalfAway, B>) -> Self {
         let fbig2 = value.with_rounding::<HalfAway>().with_base::<2>().value();
         if fbig2.repr().is_infinite() {
