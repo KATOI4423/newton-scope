@@ -20,6 +20,18 @@ use gamma::{
 };
 use zeta::Zeta;
 
+/// # x * a + b を、使える命令のうち最も速い方法で計算する
+///
+/// wasm には FMA 命令がなく、`f64::mul_add` はソフトウェアで計算するので、大幅に遅くなる
+#[inline]
+fn mul_add(x: f64, a: f64, b: f64) -> f64 {
+    if cfg!(target_arch = "wasm32") {
+        x * a + b
+    } else {
+        x.mul_add(a, b)
+    }
+}
+
 /// 数式で使える特殊関数を計算できる複素数型
 pub(crate) trait SpecialFunctions: Gamma + Digamma + Beta + Zeta {}
 

@@ -378,6 +378,7 @@ mod table {
         RealMath,
         F106,
     };
+    use crate::special_function::mul_add as real_mul_add;
 
     type C64 = Complex<f64>;
 
@@ -442,8 +443,8 @@ mod table {
 
             // a * w + b
             let mul_add = |a: C64, b: C64| Complex::new(
-                a.re.mul_add(w.re, (-a.im).mul_add(w.im, b.re)),
-                a.re.mul_add(w.im, a.im.mul_add(w.re, b.im)),
+                real_mul_add(a.re, w.re, real_mul_add(-a.im, w.im, b.re)),
+                real_mul_add(a.re, w.im, real_mul_add(a.im, w.re, b.im)),
             );
             let norm_sqr = w.norm_sqr();
             let terms = FEWER_TERMS.iter()

@@ -175,7 +175,7 @@ impl GammaReal for f64 {
         &COEFS
     }
 
-    fn mul_add(self, a: Self, b: Self) -> Self { f64::mul_add(self, a, b) }
+    fn mul_add(self, a: Self, b: Self) -> Self { super::mul_add(self, a, b) }
 }
 
 impl GammaReal for F106 {
