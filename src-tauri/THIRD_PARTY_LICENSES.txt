@@ -368,7 +368,7 @@ phf_shared 0.14.0 (MIT)
     https://github.com/rust-phf/rust-phf
 pin-project-lite 0.2.19 (MIT)
     https://github.com/taiki-e/pin-project-lite
-plist 1.11.0 (MIT)
+plist 1.11.1 (MIT)
     https://github.com/ebarnard/rust-plist/
 png 0.18.1 (MIT)
     https://github.com/image-rs/image-png
@@ -382,7 +382,7 @@ proc-macro-crate 3.5.0 (MIT)
     https://github.com/bkchr/proc-macro-crate
 proc-macro2 1.0.113 (MIT)
     https://github.com/dtolnay/proc-macro2
-quick-xml 0.42.0 (MIT)
+quick-xml 0.43.0 (MIT)
     https://github.com/tafia/quick-xml
 quote 1.0.47 (MIT)
     https://github.com/dtolnay/quote
@@ -1408,7 +1408,7 @@ Copyright (c) 2018 Akash Kurdekar
     strsim 0.11.1
 
 Copyright (c) 2015 Edward Barnard
-    plist 1.11.0
+    plist 1.11.1
 
 Copyright (c) 2015 Jonathan Reem
     new_debug_unreachable 1.0.6
@@ -1452,7 +1452,7 @@ Copyright (c) 2016 Jelte Fennema
     derive_more-impl 2.1.1
 
 Copyright (c) 2016 Johann Tuffe
-    quick-xml 0.42.0
+    quick-xml 0.43.0
 
 Copyright (c) 2016 The Rust Project Developers
     lock_api 0.4.14
