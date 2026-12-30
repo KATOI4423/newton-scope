@@ -33,7 +33,7 @@ async function initGL(canvasId, vertexPath, fragmentPath) {
         preserveDrawingBuffer: true
     });
     if (!gl) {
-        throw new Error("WebGL2 not supported");
+        throw new Error("WebGL2 is not available. Please check that hardware acceleration is enabled, or try another browser (web version).");
     }
 
     if (fbo.read) gl.deleteFramebuffer(fbo.read);

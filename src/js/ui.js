@@ -247,7 +247,17 @@ async function showVersion() {
 /** GLSLと設定値を初期化 */
 async function initialize() {
     // WebGL2 を初期化できない環境でも、バージョンは確認できるようにする
-    await Promise.all([showVersion(), initGLSetup()]);
+    try {
+        await Promise.all([showVersion(), initGLSetup()]);
+    } catch (e) {
+        console.error("Failed to initialize:", e);
+        const reason = e.message ?? e;
+        elements.coords.textContent = reason; // ダイアログを閉じた後も、理由が分かるようにする
+        // 描画できないので、操作を受け付けない. バージョンはコピーできるように残す
+        for (const el of document.querySelectorAll('.canvas-wrap, .controls .field')) el.inert = true;
+        await message(reason, { title: "Failed to start Newton Scope", kind: "error" });
+        return;
+    }
     await initSyntaxHelp();
     await initPalettes();
     await setDefault(false);
