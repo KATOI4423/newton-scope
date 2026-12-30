@@ -1,12 +1,25 @@
 # Newton Scope
 
-任意の複素関数 $f(z)$ のニュートンフラクタルを描画し、拡大・移動しながら観察できるデスクトップアプリです。
+任意の複素関数 $f(z)$ のニュートンフラクタルを描画し、拡大・移動しながら観察できるアプリです。デスクトップ版と、ブラウザで動く Web 版があります。
 
 ![z^3 - 1 のニュートンフラクタル](src-tauri/icons/NewtonFractal.png)
 
 各ピクセルを初期値としてニュートン法を反復し、収束するまでの反復回数で色を付けます。
 
+## Web 版
+
+インストールせずに、ブラウザで使用できます: **<https://katoi4423.github.io/newton-scope/>** (WebGL2 に対応したブラウザが必要です)
+
+> [!NOTE]
+> Web 版は、ブラウザの中で1つのスレッドだけで計算するので、デスクトップ版より遅くなります。
+>
+> - 大きい画像や、`zeta(z)` などの重い数式を深く拡大した画像では、数十秒以上かかることがあります。計算は途中で止められません。
+> - Save で画像を作っている間は、描画や設定の変更も待たされます。
+> - 数式によっては、デスクトップ版と一部のピクセルの色が異なります。
+
 ## 動作環境
+
+デスクトップ版の動作環境は、次のとおりです。
 
 | OS | 配布形式 |
 |---|---|
@@ -78,11 +91,26 @@ cargo test          # テストを実行する
 
 FMA 命令の設定 (`src-tauri/.cargo/config.toml`) を反映させるため、`src-tauri` で実行してください。
 
+### Web 版
+
+[wasm-pack](https://github.com/wasm-bindgen/wasm-pack) と [Node.js](https://nodejs.org/) 24 以降が必要です。Tauri の前提パッケージは必要ありません。
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack --locked --version 0.15.0
+
+node scripts/build-web.mjs          # dist-web/ に作成する
+node --test scripts/test-web.mjs    # 作成した wasm をテストする
+python3 -m http.server -d dist-web  # http://localhost:8000/ で確認する
+```
+
+`master` に push すると、GitHub Actions が GitHub Pages に公開します。
+
 ## ライセンス
 
 [MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のどちらかを選択できます。
 
-使用している crate のライセンスは、[THIRD_PARTY_LICENSES.txt](src-tauri/THIRD_PARTY_LICENSES.txt) にまとめて、アプリに同梱しています。clone した後に一度だけ次のコマンドを実行すると、`Cargo.lock` の変更をコミットするときに、自動で作り直して同じコミットに含めます ([Node.js](https://nodejs.org/) が必要です)。リリース時にも作り直します。
+使用している crate のライセンスは、[THIRD_PARTY_LICENSES.txt](src-tauri/THIRD_PARTY_LICENSES.txt) にまとめて、アプリに同梱しています (Web 版では[こちら](https://katoi4423.github.io/newton-scope/THIRD_PARTY_LICENSES.txt))。clone した後に一度だけ次のコマンドを実行すると、`Cargo.lock` の変更をコミットするときに、自動で作り直して同じコミットに含めます ([Node.js](https://nodejs.org/) が必要です)。リリース時にも作り直します。
 
 ```bash
 cargo install cargo-about --locked --version 0.9.3 --features cli

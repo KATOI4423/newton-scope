@@ -1955,6 +1955,7 @@ dependencies = [
  "tauri-plugin-fs",
  "tauri-plugin-log",
  "twofloat",
+ "wasm-bindgen",
 ]
 
 [[package]]

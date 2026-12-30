@@ -1,13 +1,17 @@
 mod calculate;
 mod btm;
 mod color;
+#[cfg(not(target_arch = "wasm32"))]
 mod commands;
 mod multi_precision;
 mod newton;
 mod orbit_skip;
 mod precision;
 mod special_function;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   calculate::initialize();

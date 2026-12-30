@@ -15,11 +15,12 @@ accepted = [
     "MPL-2.0",
 ]
 
-# 配布する OS
+# 配布する OS と、Web 版
 targets = [
     "x86_64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
     "aarch64-apple-darwin",
+    "wasm32-unknown-unknown",
 ]
 
 # アプリに含まれない crate を除く

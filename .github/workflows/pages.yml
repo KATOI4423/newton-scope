@@ -1,0 +1,67 @@
+name: "pages"
+
+# リポジトリの Settings > Pages で、Source を GitHub Actions にしておくこと
+
+on:
+    # github-pages environment は、master からのデプロイだけを許可している
+    push:
+        branches:
+            - master
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: pages
+    cancel-in-progress: false # 公開の途中で止めない
+
+jobs:
+    build:
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v7
+            - name: setup node
+              uses: actions/setup-node@v7
+              with:
+                node-version: 24
+
+            - name: install Rust stable
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                targets: wasm32-unknown-unknown
+
+            - uses: swatinem/rust-cache@v2
+              with:
+                workspaces: "./src-tauri -> target"
+
+            # 依存 crate の変更時に更新を忘れても、公開する wasm と食い違わないように作り直す
+            - name: generate third party licenses
+              run: |
+                cargo install cargo-about --locked --version 0.9.3 --features cli
+                node scripts/third-party-licenses.mjs
+
+            - name: build
+              run: |
+                cargo install wasm-pack --locked --version 0.15.0
+                node scripts/build-web.mjs
+
+            - name: test
+              run: node --test scripts/test-web.mjs
+
+            - uses: actions/upload-pages-artifact@v5
+              with:
+                path: dist-web
+
+    deploy:
+        needs: build
+        runs-on: ubuntu-24.04
+        permissions:
+            pages: write
+            id-token: write
+        environment:
+            name: github-pages
+            url: ${{ steps.deployment.outputs.page_url }}
+        steps:
+            - id: deployment
+              uses: actions/deploy-pages@v5
