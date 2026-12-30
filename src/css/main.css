@@ -209,6 +209,10 @@ textarea {
 
 .version {
     text-align: right;
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    margin: 6px;
 }
 
 button {
