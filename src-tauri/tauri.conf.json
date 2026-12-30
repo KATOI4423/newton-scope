@@ -37,6 +37,13 @@
             "core:path:default",
             "core:path:allow-resolve-directory"
           ]
+        },
+        {
+          "identifier": "app",
+          "windows": ["*"],
+          "permissions": [
+            "core:app:allow-version"
+          ]
         }
       ],
       "csp": null

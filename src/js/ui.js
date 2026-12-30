@@ -33,6 +33,7 @@ const elements = {
     resetBtn:   document.getElementById('resetBtn'),
     saveBtn:    document.getElementById('saveBtn'),
     importBtn:  document.getElementById('importBtn'),
+    version:    document.getElementById('version'),
     spinner:    document.getElementById('spinner'),
 };
 
@@ -66,6 +67,7 @@ const state = {
 };
 
 const invoke = window.__TAURI__.core.invoke;
+const { getVersion } = window.__TAURI__.app;
 const {
     confirm,
     message,
@@ -236,9 +238,19 @@ function insertAtCursor(input, text, isFunction) {
     updateApplyButtonState();
 }
 
+/** アプリのバージョンを表示する */
+async function showVersion() {
+    try {
+        elements.version.textContent = `v${await getVersion()}`;
+    } catch (e) {
+        console.error("Failed to get version:", e);
+    }
+}
+
 /** GLSLと設定値を初期化 */
 async function initialize() {
-    await initGLSetup();
+    // WebGL2 を初期化できない環境でも、バージョンは確認できるようにする
+    await Promise.all([showVersion(), initGLSetup()]);
     await initSyntaxHelp();
     await initPalettes();
     await setDefault(false);

@@ -207,6 +207,10 @@ textarea {
 }
 .row > * {flex: 1}
 
+.version {
+    text-align: right;
+}
+
 button {
     padding: 8px 12px;
     border-radius: 6px;
@@ -366,7 +370,7 @@ button {
     }
 }
 
-/* Center / Scale の値だけマウスで選択にし、その他は選択不可にする */
+/* Center / Scale の値とバージョンだけマウスで選択にし、その他は選択不可にする */
 .canvas-wrap,
 .canvas-wrap * {
     -webkit-user-select: none;
@@ -392,7 +396,8 @@ canvas {
 }
 
 #center,
-#scale {
+#scale,
+.version {
     -webkit-user-select: text;
     user-select: text;
 }
