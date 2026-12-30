@@ -1,6 +1,6 @@
 // shader.js
 
-const invoke = window.__TAURI__.core.invoke;
+import { invoke } from "./platform.js";
 
 let gl;
 let program;
@@ -417,7 +417,7 @@ function renderFrame(shiftX = 0.0, shiftY = 0.0) {
 export async function initGLSetup() {
     const texSize = await invoke("get_default_size");
 
-    await initGL("fractal", "/glsl/vertex.glsl", "/glsl/fragment.glsl");
+    await initGL("fractal", "./glsl/vertex.glsl", "./glsl/fragment.glsl");
     createQuad();
 
     initTexture();

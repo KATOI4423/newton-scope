@@ -1,6 +1,15 @@
 // ui.js
 
 import {
+    confirm,
+    getVersion,
+    invoke,
+    loadPng,
+    message,
+    pickPng,
+    savePng,
+} from "./platform.js";
+import {
     initGLSetup,
     resizeTexture,
     updateColorTable,
@@ -66,18 +75,6 @@ const state = {
     isRendering:    false,
 };
 
-const invoke = window.__TAURI__.core.invoke;
-const { getVersion } = window.__TAURI__.app;
-const {
-    confirm,
-    message,
-    open,
-    save,
-} = window.__TAURI__.dialog;
-const {
-    join,
-    pictureDir,
-} = window.__TAURI__.path;
 // ----- Utilities -----------------------------
 
 /**
@@ -750,30 +747,7 @@ elements.resetBtn.addEventListener('click', () => {
 elements.saveBtn.addEventListener('click', async () => {
     await withSpinner(async () => {
         try {
-            const defaultPath = await join(await pictureDir(), 'NewtonFractal.png');
-            let path = await save({
-                title: 'Save to File',
-                defaultPath: defaultPath,
-                filters: [{
-                    name: 'Newton Fractal Image (PNG)',
-                    extensions: ['png'],
-                }],
-            });
-
-            if (!path) {
-                console.info('Save canceled.');
-                return;
-            }
-            if (!path.toLowerCase().endsWith('.png')) {
-                path += '.png';
-            }
-
-            await invoke('save_png', { path });
-            console.info('Success to save to:', path);
-            await message(`Success to save to ${path}`, {
-                title: 'Finished to save',
-                kind: 'info'
-            });
+            await savePng();
         } catch (error) {
             console.error('Failed to save:', error);
             await message(error, { title: 'Failed to save png file', kind: 'error' });
@@ -783,21 +757,11 @@ elements.saveBtn.addEventListener('click', async () => {
 
 elements.importBtn.addEventListener('click', async () => {
     await withSpinner(async () => {
-        let path = null;
+        let source = null;
 
         try {
-            const defaultPath = await join(await pictureDir(), 'NewtonFractal.png');
-            path = await open({
-                title: 'Import from File',
-                defaultPath: defaultPath,
-                multiple: false,
-                directory: false,
-                filters: [{
-                    name: 'Newton Fractal Image (PNG)',
-                    extensions: ['png'],
-                }],
-            });
-            if (!path) {
+            source = await pickPng();
+            if (source === null) {
                 console.info('Import canceled.');
                 return;
             }
@@ -807,11 +771,11 @@ elements.importBtn.addEventListener('click', async () => {
             return;
         }
 
-        await enqueueRender(() => importPng(path));
+        await enqueueRender(() => importPng(source));
     })
 })
 
-async function importPng(path) {
+async function importPng(source) {
     let formula = "";
     let size = 0;
     let maxIter = 0;
@@ -821,7 +785,7 @@ async function importPng(path) {
     let scale = "";
 
     try {
-        let importResults = await invoke('import_from_png', { path });
+        let importResults = await loadPng(source);
 
         formula = importResults.formula;
         size = Number(importResults.size);
