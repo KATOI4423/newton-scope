@@ -14,7 +14,6 @@ use std::str::FromStr;
 use std::sync::{
     Mutex,
 };
-use tauri::ipc::Response;
 
 use crate::btm::{
     self,
@@ -423,14 +422,12 @@ fn snapshot() -> Fractal {
 }
 
 /// FRACTALの初期化関数
-#[tauri::command]
 pub fn initialize() {
     let fractal = Fractal::default();
 
     *FRACTAL.lock().unwrap() = fractal;
 }
 
-#[tauri::command]
 pub fn get_default_formula() -> String {
     default::FORMULA.to_string()
 }
@@ -444,7 +441,6 @@ pub struct Syntax {
     functions: Vec<String>,
 }
 
-#[tauri::command]
 pub fn get_available_syntax() -> Syntax {
     let from = |vec: Vec<&str>| -> Vec<String> {
         vec.iter().map(|str| str.to_string()).collect()
@@ -495,73 +491,44 @@ where
     )
 }
 
-#[tauri::command]
 pub fn get_center_str() -> String {
     with_fractal!(&*FRACTAL.lock().unwrap(), f => get_center_str_inner(f.canvas().center()))
 }
 
-#[tauri::command]
 pub fn get_scale_str() -> String {
     with_fractal!(&*FRACTAL.lock().unwrap(), f => format_with_decimal(&f.canvas().scale()))
 }
 
 /// 座標の計算に使っている精度の名前を返す
-#[tauri::command]
 pub fn get_precision_str() -> &'static str {
     FRACTAL.lock().unwrap().level().name()
 }
 
-#[tauri::command]
 pub fn get_default_size() -> i32 {
     default::CANVAS_SIZE.into()
 }
 
-#[tauri::command]
 pub fn get_size() -> i32 {
     with_fractal!(&*FRACTAL.lock().unwrap(), f => f.canvas().size().into())
 }
 
-#[tauri::command]
 pub fn get_default_max_iter() -> i32 {
     default::FRACTAL_MAX_ITER.into()
 }
 
 /// 数式をformulacに設定する
-///
-/// # Returns:
-/// - 成功: "OK"
-/// - エラー: "<エラーメッセージ>"
-#[tauri::command]
-pub async fn set_formula(formula: String) -> Result<(), String> {
-    let result = tauri::async_runtime::spawn_blocking(move || -> String {
-        let result = with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_formula(&formula));
-        match result {
-            Ok(_) => "".to_string(),
-            Err(e) => e.to_string(),
-        }
-    })
-    .await;
-
-    match result {
-        Ok(ret) => if ret.is_empty() {
-            Ok(())
-        } else {
-            Err(ret)
-        },
-        Err(e) => Err(e.to_string()),
-    }
+pub fn set_formula(formula: &str) -> Result<(), String> {
+    with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_formula(formula))
+        .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub fn set_max_iter(max_iter: u16) {
     with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_max_iter(max_iter))
 }
 
 /// 現在の設定で、反復回数 0..=max_iter に割り当てる色を、RGBA の順に並べて返す
-#[tauri::command]
-pub fn get_color_table() -> Response {
-    let colors = with_fractal!(&*FRACTAL.lock().unwrap(), f => f.color_table());
-    Response::new(colors.into_flattened())
+pub fn get_color_table() -> Vec<u8> {
+    with_fractal!(&*FRACTAL.lock().unwrap(), f => f.color_table()).into_flattened()
 }
 
 #[derive(Debug, Serialize)]
@@ -571,7 +538,6 @@ pub struct PaletteItem {
 }
 
 /// あらかじめ用意したパレットの一覧を返す
-#[tauri::command]
 pub fn get_palettes() -> Vec<PaletteItem> {
     Palette::PRESETS.into_iter()
         .map(|id| PaletteItem { label: id.label(), id })
@@ -579,22 +545,18 @@ pub fn get_palettes() -> Vec<PaletteItem> {
 }
 
 /// 現在のパレットの、色を決める点を返す
-#[tauri::command]
 pub fn get_palette_stops() -> Vec<Stop> {
     with_fractal!(&*FRACTAL.lock().unwrap(), f => f.palette().stops())
 }
 
-#[tauri::command]
 pub fn get_default_palette() -> Palette {
     Palette::default()
 }
 
-#[tauri::command]
 pub fn set_palette(palette: Palette) {
     with_fractal!(&mut *FRACTAL.lock().unwrap(), f => f.set_palette(palette))
 }
 
-#[tauri::command]
 pub fn set_size(size: u16) {
     let mut fractal = FRACTAL.lock().unwrap();
     with_fractal!(&mut *fractal, f => f.canvas_mut().set_size(size));
@@ -611,13 +573,10 @@ fn move_view_inner<T: Precision>(f: &mut FractalInner<T>, dx: f64, dy: f64) {
 }
 
 /// 中心座標を移動させる
-#[tauri::command]
-pub async fn move_view(dx: f64, dy: f64) {
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let mut fractal = FRACTAL.lock().unwrap();
-        with_fractal!(&mut *fractal, f => move_view_inner(f, dx, dy));
-        fractal.adjust_precision();
-    }).await;
+pub fn move_view(dx: f64, dy: f64) {
+    let mut fractal = FRACTAL.lock().unwrap();
+    with_fractal!(&mut *fractal, f => move_view_inner(f, dx, dy));
+    fractal.adjust_precision();
 }
 
 /// # 縮尺を変更する
@@ -626,11 +585,8 @@ pub async fn move_view(dx: f64, dy: f64) {
 ///
 /// ## Returns
 /// 表示範囲が変わったかどうか
-#[tauri::command]
-pub async fn zoom_view(level: i32, x: f64, y: f64) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || FRACTAL.lock().unwrap().zoom(level, x, y))
-        .await
-        .map_err(|e| e.to_string())
+pub fn zoom_view(level: i32, x: f64, y: f64) -> bool {
+    FRACTAL.lock().unwrap().zoom(level, x, y)
 }
 
 /// すべての反復を、型 T で計算する
@@ -659,24 +615,13 @@ fn render_with_skip<T: Precision>(fr: &FractalInner<T>, rect: &Rect) -> Vec<u16>
 /// # 指定された矩形領域のデータのみを生成して返す
 ///
 /// ## Params
-///  - x: 矩形領域の左上のX座標（canvas全体に対するオフセット）
-///  - y: 矩形領域の左上のY座標（canvas全体に対するオフセット）
-///  - w: 矩形領域の幅
-///  - h: 矩形領域の高さ
+///  - rect: 矩形領域. 左上の座標は、canvas全体に対するオフセット
 ///
 /// ## Returns
 /// 反復回数 (u16) を並べた、リトルエンディアンのバイト列
 ///  └> 数値の配列のまま返すとJSONに変換され、計算以上に時間がかかる
-#[tauri::command]
-pub async fn render_tile(x: u32, y: u32, w: u32, h: u32) -> Result<Response, String> {
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        to_le_bytes(&snapshot().render(&Rect { x, y, width: w, height: h }))
-    }).await;
-
-    match result {
-        Ok(data) => Ok(Response::new(data)),
-        Err(e) => Err(e.to_string())
-    }
+pub fn render_tile(rect: &Rect) -> Vec<u8> {
+    to_le_bytes(&snapshot().render(rect))
 }
 
 fn to_le_bytes(data: &[u16]) -> Vec<u8> {
@@ -709,15 +654,13 @@ fn save_png_get_data<T: Precision>(f: &FractalInner<T>) -> Result<(String, u32, 
     Ok((metadata, size, f.color_table()))
 }
 
-#[tauri::command]
-pub async fn save_png(path: String) -> Result<(), String> {
+/// 現在の画像を、数式や表示範囲と一緒に PNG 形式のバイト列にする
+pub fn encode_png() -> Result<Vec<u8>, String> {
     // 途中で設定が変更されても画像とメタデータが一致するように、同じ複製から両方を作る
-    tauri::async_runtime::spawn_blocking(move || save_png_inner(&snapshot(), &path))
-        .await
-        .map_err(|e| e.to_string())?
+    encode_png_inner(&snapshot())
 }
 
-fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
+fn encode_png_inner(fractal: &Fractal) -> Result<Vec<u8>, String> {
     let (metadata, size, colors) = with_fractal!(fractal, f => save_png_get_data(f)?);
     let enum_index = fractal.level().index();
 
@@ -740,11 +683,8 @@ fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
     };
     let rgba_data = apply_color_map(calc_data, &colors);
 
-    let file = std::fs::File::create(path)
-        .map_err(|e| e.to_string())?;
-    let mut writer = std::io::BufWriter::new(file);
-
-    let mut encoder = png::Encoder::new(&mut writer, size, size);
+    let mut data = Vec::new();
+    let mut encoder = png::Encoder::new(&mut data, size, size);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let _ = encoder.add_text_chunk("FractalParameters".to_string(), metadata);
@@ -752,8 +692,9 @@ fn save_png_inner(fractal: &Fractal, path: &str) -> Result<(), String> {
 
     let mut png_writer = encoder.write_header().map_err(|e| e.to_string())?;
     png_writer.write_image_data(&rgba_data).map_err(|e| e.to_string())?;
+    png_writer.finish().map_err(|e| e.to_string())?;
 
-    Ok(())
+    Ok(data)
 }
 
 
@@ -782,19 +723,18 @@ fn import_from_png_build_fractal_inner<T: Precision>(metadata_text: &TEXtChunk) 
 }
 
 
-#[tauri::command]
-pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
-    let file = std::fs::File::open(&path)
-        .map_err(|e| e.to_string())?;
-    let reader = std::io::BufReader::new(file);
-
-    let decoder = png::Decoder::new(reader);
+/// # PNG 形式のバイト列から、数式や表示範囲を復元する
+///
+/// ## Params
+///  - max_size: 受け付ける画像サイズの上限
+pub fn import_png(data: &[u8], max_size: u16) -> Result<ImportResult, String> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(data));
     let reader = decoder.read_info()
         .map_err(|e| e.to_string())?;
 
     let metadata_text = reader.info().uncompressed_latin1_text.iter()
         .find(|chunk| chunk.keyword == "FractalParameters")
-        .ok_or(format!("Not Found Fractal Parameters in {}.", path))?;
+        .ok_or("Not Found Fractal Parameters")?;
     let enum_index = usize::from_str(&reader.info().uncompressed_latin1_text.iter()
         .find(|chunk| chunk.keyword == "Generics")
         .unwrap_or(&TEXtChunk { keyword: "Generics".into(), text: "0".into() }) /* 存在しない場合は f64 とする */
@@ -806,13 +746,17 @@ pub async fn import_from_png(path: String) -> Result<ImportResult, String> {
         // FRACTALの設定時に応答値を同時に取得する
         let mut f = FRACTAL.lock().map_err(|e| e.to_string())?;
         let level = Level::from_index(enum_index)
-            .ok_or_else(|| format!("Invalid Generics Parameters ({}) in {}.", enum_index, path))?;
+            .ok_or_else(|| format!("Invalid Generics Parameters ({enum_index})"))?;
         let mut fractal = match level {
             Level::F64 => Fractal::F64(import_from_png_build_fractal_inner(metadata_text)?),
             Level::F106 => Fractal::F106(import_from_png_build_fractal_inner(metadata_text)?),
             Level::F256 => Fractal::F256(import_from_png_build_fractal_inner(metadata_text)?),
             Level::F512 => Fractal::F512(import_from_png_build_fractal_inner(metadata_text)?),
         };
+        let size = with_fractal!(&fractal, f => f.canvas().size());
+        if !(1..=max_size).contains(&size) {
+            return Err(format!("Invalid image size ({size}px)"));
+        }
         fractal.adjust_precision();
         let params = with_fractal!(&fractal, fr => (fr.formula().to_string(), fr.canvas().size().into(), fr.max_iter(), fr.palette().clone()));
         *f = fractal;
@@ -1025,13 +969,8 @@ mod tests {
     /// フロントエンドで Uint16Array として読めるバイト列を返すこと
     #[test]
     fn render_tile_returns_little_endian_bytes() {
-        use tauri::ipc::{InvokeResponseBody, IpcResponse};
-
         assert_eq!(to_le_bytes(&[0x0102, 0xfffe]), [0x02, 0x01, 0xfe, 0xff]);
-
-        let response = tauri::async_runtime::block_on(render_tile(0, 0, 8, 4)).unwrap();
-        let InvokeResponseBody::Raw(bytes) = response.body().unwrap() else { panic!("sent as JSON") };
-        assert_eq!(bytes.len(), 8 * 4 * 2);
+        assert_eq!(render_tile(&Rect { x: 0, y: 0, width: 8, height: 4 }).len(), 8 * 4 * 2);
     }
 
     /// ピクセルごとに、反復回数に対応する色が並ぶこと
@@ -1062,13 +1001,10 @@ mod tests {
         f.canvas_mut().set_size(SIZE);
         f.canvas_mut().set_center(0.25, -0.5);
 
-        let path = std::env::temp_dir().join(format!("newton-scope-test-{}.png", std::process::id()));
-        save_png_inner(&fractal, path.to_str().unwrap()).unwrap();
-        let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
-        let mut reader = png::Decoder::new(file).read_info().unwrap();
+        let png = encode_png_inner(&fractal).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         reader.next_frame(&mut pixels).unwrap();
-        std::fs::remove_file(&path).unwrap();
 
         let text = |keyword: &str| reader.info().uncompressed_latin1_text.iter()
             .find(|chunk| chunk.keyword == keyword).unwrap().clone();
@@ -1084,6 +1020,39 @@ mod tests {
             .flat_map(|&iter| colors[usize::from(iter)])
             .collect();
         assert_eq!(pixels, expected);
+    }
+
+    /// 1px の画像に、任意のメタデータを付けたもの
+    fn png_with_metadata(metadata: String) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 1, 1);
+        encoder.add_text_chunk("FractalParameters".into(), metadata).unwrap();
+        encoder.write_header().unwrap().write_image_data(&[0]).unwrap();
+        data
+    }
+
+    /// 読み込めないデータは、panic せずにエラーになること
+    ///
+    /// 成功すると他のテストと共有する FRACTAL が変わるので、失敗する場合だけを確かめる
+    #[test]
+    fn invalid_png_is_rejected() {
+        let mut fractal = Fractal::default();
+        with_fractal!(&mut fractal, f => f.canvas_mut().set_size(32));
+        let png = encode_png_inner(&fractal).unwrap();
+        let error = |data: &[u8], max_size| import_png(data, max_size).err().expect("must be rejected");
+
+        assert!(error(&png, 31).contains("32px"));
+        with_fractal!(&mut fractal, f => f.canvas_mut().set_size(0));
+        let (metadata, _, _) = with_fractal!(&fractal, f => save_png_get_data(f).unwrap());
+        assert!(error(&png_with_metadata(metadata), u16::MAX).contains("0px"));
+        error(b"not a png", u16::MAX);
+        error(&png[..40], u16::MAX);
+
+        assert!(error(&png_with_metadata(String::new()), u16::MAX).contains("EOF"));
+        let mut without_metadata = Vec::new();
+        png::Encoder::new(&mut without_metadata, 1, 1)
+            .write_header().unwrap().write_image_data(&[0]).unwrap();
+        assert!(error(&without_metadata, u16::MAX).contains("Not Found"));
     }
 
     /// パレットを選べなかったバージョンで保存した画像も、読み込めること

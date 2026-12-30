@@ -1,6 +1,7 @@
 mod calculate;
 mod btm;
 mod color;
+mod commands;
 mod multi_precision;
 mod newton;
 mod orbit_skip;
@@ -13,28 +14,28 @@ pub fn run() {
 
   tauri::Builder::default()
     .invoke_handler(tauri::generate_handler![
-      calculate::set_formula,
-      calculate::set_max_iter,
-      calculate::set_size,
-      calculate::initialize,
-      calculate::import_from_png,
-      calculate::save_png,
-      calculate::get_available_syntax,
-      calculate::get_default_formula,
-      calculate::get_default_size,
-      calculate::get_default_max_iter,
-      calculate::get_precision_str,
-      calculate::get_center_str,
-      calculate::get_scale_str,
-      calculate::get_size,
-      calculate::get_color_table,
-      calculate::get_palettes,
-      calculate::get_palette_stops,
-      calculate::get_default_palette,
-      calculate::set_palette,
-      calculate::move_view,
-      calculate::zoom_view,
-      calculate::render_tile,
+      commands::set_formula,
+      commands::set_max_iter,
+      commands::set_size,
+      commands::initialize,
+      commands::import_from_png,
+      commands::save_png,
+      commands::get_available_syntax,
+      commands::get_default_formula,
+      commands::get_default_size,
+      commands::get_default_max_iter,
+      commands::get_precision_str,
+      commands::get_center_str,
+      commands::get_scale_str,
+      commands::get_size,
+      commands::get_color_table,
+      commands::get_palettes,
+      commands::get_palette_stops,
+      commands::get_default_palette,
+      commands::set_palette,
+      commands::move_view,
+      commands::zoom_view,
+      commands::render_tile,
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {
