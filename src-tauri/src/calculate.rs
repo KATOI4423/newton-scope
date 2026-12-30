@@ -438,6 +438,7 @@ pub fn get_default_formula() -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Syntax {
+    variables: Vec<String>,
     operators: Vec<String>,
     constants: Vec<String>,
     functions: Vec<String>,
@@ -449,7 +450,11 @@ pub fn get_available_syntax() -> Syntax {
         vec.iter().map(|str| str.to_string()).collect()
     };
 
-    let operators = from(formulac::operators::OperatorKind::symbols().to_vec());
+    let operators = {
+        let mut operators = from(formulac::operators::OperatorKind::symbols().to_vec());
+        operators.append(&mut vec!["(".to_string(), ")".to_string()]);
+        operators
+    };
 
     let mut constants = from(formulac::constants::BUILTIN_CONSTANT_NAMES.to_vec());
     constants.push(formulac::lexer::IMAGINARY_UNIT.to_string());
@@ -458,6 +463,7 @@ pub fn get_available_syntax() -> Syntax {
     functions.extend(user_functions::<Complex<f64>>().iter().map(|function| function.name().to_string()));
 
     Syntax {
+        variables: from(["z"].into()),
         operators,
         constants,
         functions,

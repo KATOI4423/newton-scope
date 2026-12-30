@@ -170,6 +170,7 @@ async function initSyntaxHelp() {
     try {
         const syntax = await invoke("get_available_syntax");
         const categories = [
+            { label: 'Variables', keys: syntax.variables },
             { label: 'Operators', keys: syntax.operators },
             { label: 'Constants', keys: syntax.constants },
             { label: 'Functions', keys: syntax.functions },
