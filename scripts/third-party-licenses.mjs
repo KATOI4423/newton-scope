@@ -8,7 +8,8 @@
 // 使い方: node scripts/third-party-licenses.mjs (cargo-about が必要)
 
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,14 +40,19 @@ function push(map, key, value) {
 }
 
 function loadLicenses() {
-    // ビルドで使うバージョンと一致させるため、Cargo.lock が Cargo.toml と食い違う場合は失敗させる
-    const json = execFileSync('cargo', ['about', 'generate', '--locked', '--fail', '--format', 'json'], {
-        cwd: CRATE_DIR,
-        encoding: 'utf8',
-        maxBuffer: 1 << 28,
-        stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    return JSON.parse(json).licenses;
+    // cargo-about は、PowerShell から起動されていると標準出力への書き出しを拒否するので、ファイルで受け取る
+    const dir = mkdtempSync(join(tmpdir(), `${APP_NAME}-`));
+    try {
+        const output = join(dir, 'licenses.json');
+        // ビルドで使うバージョンと一致させるため、Cargo.lock が Cargo.toml と食い違う場合は失敗させる
+        execFileSync('cargo', ['about', 'generate', '--locked', '--fail', '--format', 'json', '--output-file', output], {
+            cwd: CRATE_DIR,
+            stdio: ['ignore', 'inherit', 'inherit'],
+        });
+        return JSON.parse(readFileSync(output, 'utf8')).licenses;
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 }
 
 /** パッケージの最上位にある、ライセンスや著作権に関するファイルの内容を返す */
